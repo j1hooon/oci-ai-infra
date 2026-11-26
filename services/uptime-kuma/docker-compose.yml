@@ -1,0 +1,31 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  uptime-kuma:
+    image: louislam/uptime-kuma:1
+    container_name: uptime-kuma
+    restart: unless-stopped
+    # Sized safely for AMD Micro (1 GB RAM + 2 GB Swap)
+    mem_limit: 512m
+    cpus: 0.5
+    logging: *default-logging
+    environment:
+      - TZ=${TZ:-Asia/Seoul}
+    # After setting up Tailscale, change to "127.0.0.1:3001:3001" and close port 3001 in NSG
+    ports:
+      - "3001:3001"
+    volumes:
+      - uptime_kuma_data:/app/data
+    healthcheck:
+      test: ["CMD-SHELL", "extra/healthcheck"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+volumes:
+  uptime_kuma_data:

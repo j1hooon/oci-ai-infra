@@ -1,8 +1,36 @@
-# Copy to Caddyfile and replace with your own domain names
-chat.example.com {
-  reverse_proxy open-webui:8080
+# Copy to Caddyfile (domains are read from .env via {$CHAT_DOMAIN} / {$N8N_DOMAIN})
+{
+	# Optional: set your email for Let's Encrypt expiry notices
+	# email you@example.com
 }
 
-n8n.example.com {
-  reverse_proxy n8n:5678
+(security_headers) {
+	header {
+		-Server
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+}
+
+{$CHAT_DOMAIN} {
+	import security_headers
+	reverse_proxy open-webui:8080 {
+		# Disable response buffering for real-time LLM token streaming (SSE/WebSocket)
+		flush_interval -1
+	}
+}
+
+{$N8N_DOMAIN} {
+	import security_headers
+	reverse_proxy n8n:5678 {
+		flush_interval -1
+	}
+}
+
+# Internal health check endpoint for AMD Micro (Uptime Kuma) over VCN private IP
+:80 {
+	handle /healthz {
+		respond "ok" 200
+	}
 }
