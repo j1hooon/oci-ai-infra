@@ -88,3 +88,27 @@ variable "amd_boot_volume_gb" {
   type        = number
   default     = 50
 }
+
+variable "arm_swap_size_gb" {
+  description = "Swap file size in GB on Arm A1 VM (prevents OOM during RAG/AI bursts)"
+  type        = number
+  default     = 6
+}
+
+variable "amd_swap_size_gb" {
+  description = "Swap file size in GB on AMD Micro VM (1 GB RAM stability)"
+  type        = number
+  default     = 2
+}
+
+variable "nlb_tcp_idle_timeout" {
+  description = "TCP idle timeout in seconds on NLB listeners (600s+ for WebSocket/SSE/LLM streaming)"
+  type        = number
+  default     = 600
+}
+
+variable "enable_boot_volume_backup" {
+  description = "Attach Always Free weekly backup policy (max 4 retained backups <= 5 free limit) to Arm A1 boot volume"
+  type        = bool
+  default     = true
+}

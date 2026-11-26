@@ -18,3 +18,9 @@ arm_ocpus           = 2
 arm_memory_in_gbs   = 12
 arm_boot_volume_gb  = 150
 amd_boot_volume_gb  = 50
+
+# Operational defaults
+arm_swap_size_gb          = 6
+amd_swap_size_gb          = 2
+nlb_tcp_idle_timeout      = 600
+enable_boot_volume_backup = true

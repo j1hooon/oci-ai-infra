@@ -1,5 +1,5 @@
 # ---------------------------------------------------------
-# 1. Load Balancer NSG (Public Internet -> LB -> Private Arm)
+# 1. Network Load Balancer NSG (Public Internet -> NLB -> Private Arm)
 # ---------------------------------------------------------
 resource "oci_core_network_security_group" "lb" {
   compartment_id = var.compartment_ocid
@@ -35,7 +35,7 @@ resource "oci_core_network_security_group_security_rule" "lb_ingress_https" {
   }
 }
 
-resource "oci_core_network_security_group_security_rule" "lb_egress_to_arm" {
+resource "oci_core_network_security_group_security_rule" "lb_egress_to_arm_http" {
   network_security_group_id = oci_core_network_security_group.lb.id
   direction                 = "EGRESS"
   protocol                  = "6" # TCP
@@ -45,6 +45,20 @@ resource "oci_core_network_security_group_security_rule" "lb_egress_to_arm" {
     destination_port_range {
       min = 80
       max = 80
+    }
+  }
+}
+
+resource "oci_core_network_security_group_security_rule" "lb_egress_to_arm_https" {
+  network_security_group_id = oci_core_network_security_group.lb.id
+  direction                 = "EGRESS"
+  protocol                  = "6" # TCP
+  destination               = oci_core_network_security_group.private_arm.id
+  destination_type          = "NETWORK_SECURITY_GROUP"
+  tcp_options {
+    destination_port_range {
+      min = 443
+      max = 443
     }
   }
 }
@@ -117,6 +131,20 @@ resource "oci_core_network_security_group_security_rule" "arm_ingress_from_lb_ht
   }
 }
 
+resource "oci_core_network_security_group_security_rule" "arm_ingress_from_lb_https" {
+  network_security_group_id = oci_core_network_security_group.private_arm.id
+  direction                 = "INGRESS"
+  protocol                  = "6" # TCP
+  source                    = oci_core_network_security_group.lb.id
+  source_type               = "NETWORK_SECURITY_GROUP"
+  tcp_options {
+    destination_port_range {
+      min = 443
+      max = 443
+    }
+  }
+}
+
 # Allow SSH from within Private Subnet (required for OCI Bastion private endpoint)
 resource "oci_core_network_security_group_security_rule" "arm_ingress_bastion_ssh" {
   network_security_group_id = oci_core_network_security_group.private_arm.id
@@ -143,6 +171,20 @@ resource "oci_core_network_security_group_security_rule" "arm_ingress_from_amd_h
     destination_port_range {
       min = 80
       max = 80
+    }
+  }
+}
+
+resource "oci_core_network_security_group_security_rule" "arm_ingress_from_amd_https" {
+  network_security_group_id = oci_core_network_security_group.private_arm.id
+  direction                 = "INGRESS"
+  protocol                  = "6" # TCP
+  source                    = oci_core_network_security_group.public_amd.id
+  source_type               = "NETWORK_SECURITY_GROUP"
+  tcp_options {
+    destination_port_range {
+      min = 443
+      max = 443
     }
   }
 }
