@@ -1,0 +1,21 @@
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+.terraform.lock.hcl.bak
+crash.log
+
+# Secrets & Keys
+*.pem
+*.key
+.env
+.env.*
+!.env.example
+Caddyfile
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/

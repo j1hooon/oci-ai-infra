@@ -1,0 +1,20 @@
+# Copy this file to terraform.tfvars and fill in your OCI values.
+# NEVER commit terraform.tfvars to Git.
+
+tenancy_ocid        = "ocid1.tenancy.oc1..xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+user_ocid           = "ocid1.user.oc1..xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+fingerprint         = "aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99"
+private_key_path    = "~/.oci/oci_api_key.pem"
+compartment_ocid    = "ocid1.tenancy.oc1..xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+region              = "ap-osaka-1"
+project_name        = "oci-free-lab"
+
+# Replace with your own public IP CIDR (check via: curl ifconfig.me)
+admin_cidr          = "203.0.113.10/32"
+ssh_public_key_path = "~/.ssh/id_ed25519.pub"
+
+# Always Free 2026 resource limits (2 OCPU / 12 GB / 200 GB total storage)
+arm_ocpus           = 2
+arm_memory_in_gbs   = 12
+arm_boot_volume_gb  = 150
+amd_boot_volume_gb  = 50

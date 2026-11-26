@@ -1,0 +1,50 @@
+services:
+  caddy:
+    image: caddy:latest
+    container_name: caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - ai_net
+
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    container_name: open-webui
+    restart: unless-stopped
+    environment:
+      - TZ=${TZ:-Asia/Seoul}
+    volumes:
+      - open_webui_data:/app/backend/data
+    networks:
+      - ai_net
+
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest
+    container_name: n8n
+    restart: unless-stopped
+    environment:
+      - TZ=${TZ:-Asia/Seoul}
+      - GENERIC_TIMEZONE=${TZ:-Asia/Seoul}
+      - N8N_HOST=${N8N_HOST:-localhost}
+      - N8N_PROTOCOL=${N8N_PROTOCOL:-https}
+      - WEBHOOK_URL=${WEBHOOK_URL:-https://localhost/}
+    volumes:
+      - n8n_data:/home/node/.n8n
+    networks:
+      - ai_net
+
+volumes:
+  caddy_data:
+  caddy_config:
+  open_webui_data:
+  n8n_data:
+
+networks:
+  ai_net:
+    driver: bridge

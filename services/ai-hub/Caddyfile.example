@@ -1,0 +1,8 @@
+# Copy to Caddyfile and replace with your own domain names
+chat.example.com {
+  reverse_proxy open-webui:8080
+}
+
+n8n.example.com {
+  reverse_proxy n8n:5678
+}
