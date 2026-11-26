@@ -70,11 +70,30 @@ resource "oci_core_route_table" "private_rt" {
   }
 }
 
-# Empty default security lists so all rules are explicitly managed via NSGs
+# Empty security list for Public Subnet (all VM/NLB rules managed via NSGs)
 resource "oci_core_security_list" "empty_sl" {
   compartment_id = var.compartment_ocid
   vcn_id         = oci_core_vcn.main.id
   display_name   = "${var.project_name}-empty-sl"
+}
+
+# Private Subnet security list: allows OCI Bastion private endpoint (cannot use NSGs)
+# to send SSH (TCP 22) egress to targets inside the Private Subnet.
+resource "oci_core_security_list" "private_bastion_sl" {
+  compartment_id = var.compartment_ocid
+  vcn_id         = oci_core_vcn.main.id
+  display_name   = "${var.project_name}-private-bastion-sl"
+
+  egress_security_rules {
+    protocol    = "6" # TCP
+    destination = var.private_subnet_cidr
+    stateless   = false
+
+    tcp_options {
+      min = 22
+      max = 22
+    }
+  }
 }
 
 resource "oci_core_subnet" "public_subnet" {
@@ -95,7 +114,7 @@ resource "oci_core_subnet" "private_subnet" {
   display_name               = "${var.project_name}-private-subnet"
   dns_label                  = "private"
   route_table_id             = oci_core_route_table.private_rt.id
-  security_list_ids          = [oci_core_security_list.empty_sl.id]
+  security_list_ids          = [oci_core_security_list.private_bastion_sl.id]
   prohibit_public_ip_on_vnic = true
   prohibit_internet_ingress  = true
 }
