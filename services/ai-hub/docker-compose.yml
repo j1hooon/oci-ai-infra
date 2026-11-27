@@ -30,6 +30,10 @@ services:
       - ai_net
 
   open-webui:
+    ulimits:
+        nofile:
+            soft: 65536
+            hard: 65536
     image: ghcr.io/open-webui/open-webui:main
     container_name: open-webui
     restart: unless-stopped
@@ -81,6 +85,19 @@ services:
       timeout: 10s
       retries: 3
       start_period: 30s
+    networks:
+      - ai_net
+
+  litellm:
+    image: ghcr.io/berriai/litellm:main-stable
+    container_name: litellm
+    restart: unless-stopped
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    volumes:
+      - ./litellm_config.yaml:/app/config.yaml:ro
+    environment:
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - LITELLM_MASTER_KEY=${LITELLM_MASTER_KEY}
     networks:
       - ai_net
 
