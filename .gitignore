@@ -1,0 +1,23 @@
+# Secrets & Terraform state — NEVER commit
+*.tfvars
+*.tfstate*
+.terraform/
+*.pem
+*.key
+.env
+*.tfplan
+tfplan*
+crash.log
+override.tf
+override.tf.json
+*_override.tf
+
+# Local logs
+infra/scripts/retry_apply.log
+*.log
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
