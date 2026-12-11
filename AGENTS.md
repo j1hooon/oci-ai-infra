@@ -160,7 +160,10 @@ Terraform·OCI CLI 스크립트에서 **사용 금지** (`make verify`가 자동
    * Compose: `mem_limit`/`restart`/`healthcheck` 존재, `:latest` 금지, `docker compose config`
    * `terraform fmt -check`, `terraform validate`
 4. **Plan Gate (인프라 변경 시):** 2.4의 apply 전 조건 보고.
-5. **Documentation Sync:** `README.md`, `docs/architecture.md`, `docs/STATUS.md` 갱신. 중요한 선택은 `docs/decisions/`에 ADR 1건 추가.
+5. **Documentation Sync:** `README.md`, `docs/architecture.md`, `docs/STATUS.md` 갱신. 중요한 선택은 `docs/decisions/`에 ADR 1건 추가. 작업 완료 시 아래 문서를 반드시 갱신한다.
+   * `docs/STATUS.md`: 변경된 노드·서비스·예산 반영 + 하단 `Work Log` 표에 `[날짜 | Phase | 변경 파일 | 작업 요약]` 1줄 추가.
+   * `docs/architecture.md` / `README.md`: 포트·도메인·구조가 바뀌었을 때만 갱신.
+   * `docs/decisions/`: 되돌리기 어려운 설계 선택(계정 유형, 백엔드 선택 등)이 있으면 ADR 1건 추가.
 6. **보고 형식:** 변경 요약 1~2문장 + `make verify` 결과(PASS/WARN 수) + 사용자 결정이 필요한 항목.
 
 ---
@@ -210,6 +213,10 @@ Terraform·OCI CLI 스크립트에서 **사용 금지** (`make verify`가 자동
 
 ## Open Issues / Decisions Pending
 ```
+## Work Log
+| 날짜 | Phase | 변경 파일 | 작업 요약 |
+|---|---|---|---|
+| YYYY-MM-DD | 0 | AGENTS.md, verify.sh | 초기 하네스 및 가드레일 구성 |
 
 ---
 
