@@ -1,0 +1,42 @@
+# stacks/main-arm/beszel-agent/docker-compose.yml
+# 대상 노드: node-main-arm (VM.Standard.A1.Flex, arm64, 2 OCPU / 12GB RAM)
+# 역할: Beszel Agent — 호스트 및 Coolify/n8n/Vaultwarden 컨테이너 메트릭 수집
+#
+# 보안 및 가드레일 (AGENTS.md 2.3·8장):
+# - Tailscale IP(100.80.50.100:45876)에만 리스닝해 외부 공인 IP 노출을 차단한다.
+# - Docker 소켓은 읽기 전용(:ro)으로만 마운트한다.
+# - 재부팅 시 바인딩 경합 방지를 위해 호스트에 /etc/sysctl.d/99-nonlocal-bind.conf 적용 필요.
+
+services:
+  beszel-agent:
+    image: henrygd/beszel-agent:0.21.2
+    container_name: beszel-agent
+    restart: unless-stopped
+    network_mode: host
+    mem_limit: 96m
+    memswap_limit: 160m
+    cpus: "0.20"
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      - TZ=Asia/Seoul
+      - LISTEN=${BESZEL_AGENT_LISTEN:-100.80.50.100:45876}
+      - KEY=${BESZEL_KEY:-}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - beszel-agent-data:/var/lib/beszel-agent
+    healthcheck:
+      test: ["CMD", "/agent", "health"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  beszel-agent-data:
+    name: beszel-agent-data

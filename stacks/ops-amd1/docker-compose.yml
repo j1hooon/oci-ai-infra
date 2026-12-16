@@ -1,11 +1,12 @@
 # stacks/ops-amd1/docker-compose.yml
 # 대상 노드: node-ops-amd1 (VM.Standard.E2.1.Micro, amd64, 1GB RAM + 2GB Swap)
-# 역할: node-main-arm 및 핵심 서비스 외부 감시 (Uptime Kuma)
+# 역할: 외부 가용성 감시(Uptime Kuma) + 3노드 초경량 리소스 모니터링(Beszel Hub + Agent)
 #
 # 보안 및 가드레일 (AGENTS.md 2.3·8장, oci-gotchas.md 4·10장):
-# - Tailscale IP(100.113.162.108)에만 바인딩해 공인 IP(129.225.221.137) 노출을 원천 차단한다.
-# - 재부팅 시 tailscale0 인터페이스 기동 경합을 막기 위해 호스트에 net.ipv4.ip_nonlocal_bind = 1 을 적용한다.
-# - 1GB RAM OOM 방지를 위해 slim 이미지 + mem_limit/memswap_limit/cpus 를 엄격히 제한한다.
+# - Uptime Kuma(3001), Beszel Hub(8090), Beszel Agent(45876) 모두 Tailscale IP(100.113.162.108)에만
+#   바인딩해 공인 IP(129.225.221.137) 노출을 원천 차단한다.
+# - 재부팅 시 tailscale0 인터페이스 기동 경합 방지를 위해 /etc/sysctl.d/99-nonlocal-bind.conf 적용 완료.
+# - 1GB RAM OOM 방지를 위해 모든 컨테이너에 mem_limit/memswap_limit/cpus 및 로그 로테이션을 명시한다.
 
 services:
   uptime-kuma:
@@ -35,6 +36,66 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  beszel:
+    image: henrygd/beszel:0.21.2
+    container_name: beszel
+    restart: unless-stopped
+    mem_limit: 192m
+    memswap_limit: 320m
+    cpus: "0.25"
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "${BESZEL_HUB_BIND_IP:-100.113.162.108}:8090:8090"
+    environment:
+      - TZ=Asia/Seoul
+    volumes:
+      - beszel-data:/beszel_data
+    healthcheck:
+      test: ["CMD", "/beszel", "health", "--url", "http://localhost:8090"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  beszel-agent:
+    image: henrygd/beszel-agent:0.21.2
+    container_name: beszel-agent
+    restart: unless-stopped
+    network_mode: host
+    mem_limit: 96m
+    memswap_limit: 160m
+    cpus: "0.20"
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      - TZ=Asia/Seoul
+      - LISTEN=${BESZEL_AGENT_LISTEN:-100.113.162.108:45876}
+      - KEY=${BESZEL_KEY:-}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - beszel-agent-data:/var/lib/beszel-agent
+    healthcheck:
+      test: ["CMD", "/agent", "health"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
 volumes:
   uptime-kuma-data:
     name: uptime-kuma-data
+  beszel-data:
+    name: beszel-data
+  beszel-agent-data:
+    name: beszel-agent-data

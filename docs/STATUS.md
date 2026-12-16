@@ -1,6 +1,6 @@
 # STATUS
 - Last updated: 2026-12-16
-- Current Phase: 4 완료 (보안 감사·하드닝·커널 패치 재부팅 완료) → Phase 5 고도화 준비 (일일 암호화 백업·주간 prune·Uptime Kuma 11개 모니터·3노드 보안 하드닝 검증 완료)
+- Current Phase: 5 진행 중 (Step A Cloudflare Proxy 완료 + Step B Beszel Hub·3노드 Agent 배포·Tailscale 전용 검증·`data.db`/`id_ed25519` 백업 완료)
 
 ## Nodes
 | Node | Shape | OCPU | RAM | Disk(limit/used) | Public IP | Tailscale IP | 역할 |
@@ -24,12 +24,14 @@
 |---|---|---|---|---|---|---|
 | Tailscale Mesh / Exit Node | 전 노드 (`node-ops-amd1` Exit) | UDP 41641 (`node-ops-amd1`) | - | apt (`tailscale`) | arm64 / amd64 | 호스트 서비스 |
 | Uptime Kuma | `node-ops-amd1` | `100.113.162.108:3001` (Tailscale 전용) | - | `louislam/uptime-kuma:2.5.13-slim` | amd64 | `384m` |
+| Beszel Hub | `node-ops-amd1` | `100.113.162.108:8090` (Tailscale 전용) | - | `henrygd/beszel:0.21.2` | amd64 | `192m` |
+| Beszel Agent | 전 노드 (3대) | `100.x.x.x:45876` (Tailscale 전용, Docker `:ro`) | - | `henrygd/beszel-agent:0.21.2` | arm64 / amd64 | `96m` |
 | Coolify (+ Traefik v3.8) | `node-main-arm` | `100.80.50.100:8000` (Tailscale 전용), `80`/`443` 공개 | - | `coollabsio/coolify:4.7.10` | arm64 | Coolify 관리 스택 |
 | n8n | `node-main-arm` | `5678` (내부, Traefik 경유) | `https://n8n.j1hoon.store` | `n8nio/n8n:3.6.2` | arm64 | `1536m` |
 | Vaultwarden | `node-main-arm` | `80` (내부, Traefik 경유) | `https://vault.j1hoon.store` | `vaultwarden/server:1.37.5` | arm64 | `512m` |
 
 ## Backups
-- 마지막 백업 성공: `2026-12-16 02:45 KST` (12/12~12/16 5일 연속 성공, 12/13 일요일 주간 `prune` 정상 완료 — `main-arm` `e6997df7` / `ops-amd1` `e742244e`)
+- 마지막 백업 성공: `2026-12-16 16:40 KST` (`ops-amd1` Beszel `data.db`·`id_ed25519` 포함 테스트 스냅샷 `c57098ad` 성공, `main-arm` 최신 `e6997df7`)
 - 마지막 복원 리허설: `2026-12-12` **성공** (격리 `/tmp/restore-drill`: Vaultwarden·n8n·Uptime Kuma SQLite `PRAGMA integrity_check = ok`, Coolify SQL 덤프 90개 테이블·`.env` `APP_KEY`·SSH 키 3개 확인 후 임시 폴더 정리)
 - 암호화 키 오프라인 보관 확인: Y (`RESTIC_PASSWORD`, Customer Secret Key, `N8N_ENCRYPTION_KEY`, Vaultwarden 2FA 복구 코드)
 - 백업 버킷: `oci-osaka-encrypted-backups` (`archives/` 30일 자동 만료 + 미완료 멀티파트 1일 정리, `restic/` 주 1회 `forget --prune`)
@@ -69,3 +71,4 @@
 | 2026-12-12 | 4 | `scripts/backup_to_oci.sh`, `docs/runbooks/restore.md`, `docs/STATUS.md` | Phase 4 완료: OCI S3 SigV4 `--init`·Coolify 동적 볼륨 탐색 반영, `main-arm`/`ops-amd1` 최초 암호화 백업·Uptime Kuma Push 수신·격리 복원 리허설(`PRAGMA integrity_check=ok`) 및 3노드 크론 활성화 완료 |
 | 2026-12-16 | 4 | `docs/STATUS.md` | Phase 5 사전 보안 감사 및 하드닝 완료: `/data/coolify/source/.env`(`600 9999:root`)·`ops-amd1/.env`(`600`) 권한 강화, 3노드 `rpcbind`(111) 비활성화, 커널 패치(`7.0.0-1020-oracle`) 순차 재부팅 및 전 서비스·Uptime Kuma 11개 모니터 복구 확인 |
 | 2026-12-16 | 5 (Step A) | `stacks/main-arm/n8n/docker-compose.yml`, `stacks/main-arm/vaultwarden/docker-compose.yml`, `docs/architecture.md`, `docs/STATUS.md` | `j1hoon.store` Cloudflare Proxy(`Full (strict)`, ACME 예외·로그인 Rate limit) 전환 완료, `N8N_PROXY_HOPS=2`·`IP_HEADER=CF-Connecting-IP` 실반영 및 Kuma 11개 `UP` 검증 |
+| 2026-12-16 | 5 (Step B) | `stacks/ops-amd1/*`, `stacks/main-arm/beszel-agent/*`, `stacks/worker-amd2/*`, `scripts/backup_to_oci.sh`, `docs/architecture.md`, `docs/STATUS.md` | Step B 완료: Beszel Hub(`100.113.162.108:8090`)·3노드 Agent(`100.x.x.x:45876`, Docker `:ro`) 배포·`up` 메트릭 수집·공인 차단 및 `beszel/data.db`·`id_ed25519` 백업 검증 |

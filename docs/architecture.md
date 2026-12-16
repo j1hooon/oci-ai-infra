@@ -56,7 +56,9 @@ Internet
 |---|---|---|
 | TCP `8000` | Coolify Web UI | `ssh -L 8000:localhost:8000 ubuntu@<ARM_IP>` 또는 Tailscale 내부망 |
 | TCP `6001`, `6002` | Coolify Soketi(실시간 로그/터미널) | Tailscale 내부망 또는 리버스 프록시 + 인증 |
-| TCP `3001` | Uptime Kuma (`node-ops-amd1`) | Tailscale 내부망 또는 HTTPS 리버스 프록시 |
+| TCP `3001` | Uptime Kuma (`node-ops-amd1`) | Tailscale IP (`100.113.162.108:3001`) 전용 바인딩 |
+| TCP `8090` | Beszel Hub (`node-ops-amd1`) | Tailscale IP (`100.113.162.108:8090`) 전용 바인딩 |
+| TCP `45876` | Beszel Agent (전 노드) | 각 노드 Tailscale IP (`100.x.x.x:45876`) 전용 리스닝 |
 
 ### 아웃바운드 (Egress)
 
@@ -76,6 +78,8 @@ Internet
 | `vault.j1hoon.store` | `node-main-arm` | Vaultwarden (`80`) | 공개 HTTPS (Cloudflare Proxy `Full (strict)` → Traefik) + `SIGNUPS_ALLOWED=false` | `IP_HEADER=CF-Connecting-IP` |
 | `http://100.80.50.100:8000` | `node-main-arm` | Coolify UI (`8000`, `6001`, `6002`) | **Tailscale 내부망 또는 SSH 터널 전용** (공인 미노출) | DNS A 레코드 미등록 |
 | `http://100.113.162.108:3001` | `node-ops-amd1` | Uptime Kuma (`3001`) | **Tailscale IP 전용 바인딩** (공인 미노출) | `stacks/ops-amd1/docker-compose.yml` |
+| `http://100.113.162.108:8090` | `node-ops-amd1` | Beszel Hub (`8090`) | **Tailscale IP 전용 바인딩** (공인 미노출) | `stacks/ops-amd1/docker-compose.yml` (`henrygd/beszel:0.21.2`) |
+| `100.x.x.x:45876` | 전 노드 | Beszel Agent (`45876`) | **Tailscale IP 전용 리스닝** + Docker 소켓 `:ro` | `stacks/{ops-amd1,main-arm/beszel-agent,worker-amd2}/` |
 
 ---
 
@@ -97,3 +101,4 @@ Internet
 | 2026-12-11 | Phase 0 / 1 | 초기 아키텍처 문서 작성 (3노드 토폴로지, Security List/NSG 포트 정책, 서브도메인 계획, 백업 버킷 설계) |
 | 2026-12-12 | Phase 3 준비 | `j1hoon.store`(가비아 DNS) 도메인 매핑 확정(`n8n`/`vault` 공개 HTTPS, Coolify/Uptime Kuma Tailscale 비공개 전용) |
 | 2026-12-16 | Phase 5 사전(Step A) | `j1hoon.store` DNS를 Cloudflare 무료 플랜(Proxy `Full (strict)`, `WebSockets ON`, `Bot Fight Mode OFF`)으로 전환, `N8N_PROXY_HOPS=2`·`IP_HEADER=CF-Connecting-IP` 반영 |
+| 2026-12-16 | Phase 5 (Step B) | Beszel Hub(`100.113.162.108:8090`) 및 3노드 Beszel Agent(`100.x.x.x:45876`, Docker `:ro`) 아키텍처·백업(`data.db`) 추가 |

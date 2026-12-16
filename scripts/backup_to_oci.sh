@@ -290,16 +290,35 @@ stage_main_arm() {
 }
 
 stage_ops_amd1() {
-  # Uptime Kuma SQLite 온라인 백업 + Compose 파일
+  # 1. Uptime Kuma SQLite 온라인 백업 + Compose 파일
   CURRENT_STEP="Uptime Kuma 데이터 스테이징"
   local kuma_mp
-  kuma_mp="$(docker volume inspect uptime-kuma-data --format '{{.Mountpoint}}')"
+  kuma_mp="$(resolve_volume_mountpoint '^louislam/uptime-kuma' '/app/data' 'uptime-kuma-data')"
   mkdir -p "${STAGE_DIR}/uptime-kuma"
-  log "Uptime Kuma SQLite 온라인 스냅샷 생성 중..."
+  log "Uptime Kuma SQLite 온라인 스냅샷 생성 중 (${kuma_mp})..."
   sqlite_online_backup "${kuma_mp}/kuma.db" "${STAGE_DIR}/uptime-kuma/kuma.db"
   for f in /opt/stacks/ops-amd1/docker-compose.yml /opt/stacks/ops-amd1/.env; do
     [ -f "$f" ] && cp -a "$f" "${STAGE_DIR}/uptime-kuma/"
   done
+
+  # 2. Beszel Hub SQLite 온라인 백업 및 SSH 키 (호스트 sqlite3 .backup 사용, 컨테이너 내부 실행 금지)
+  if docker volume ls --format '{{.Name}}' | grep -qE '(^|_)beszel-data$'; then
+    CURRENT_STEP="Beszel Hub 데이터 스테이징"
+    local beszel_mp
+    beszel_mp="$(resolve_volume_mountpoint '^henrygd/beszel:' '/beszel_data' 'beszel-data')"
+    if [ -f "${beszel_mp}/data.db" ]; then
+      mkdir -p "${STAGE_DIR}/beszel"
+      log "Beszel Hub SQLite 온라인 스냅샷 생성 중 (${beszel_mp})..."
+      sqlite_online_backup "${beszel_mp}/data.db" "${STAGE_DIR}/beszel/data.db"
+      for keyf in id_ed25519 id_ed25519.pub; do
+        if [ -f "${beszel_mp}/${keyf}" ]; then
+          cp -a "${beszel_mp}/${keyf}" "${STAGE_DIR}/beszel/"
+        fi
+      done
+    else
+      log "참고: ${beszel_mp}/data.db 가 아직 없어 Beszel DB 백업을 건너뜁니다."
+    fi
+  fi
 }
 
 log "=== 백업 시작 (profile=${PROFILE}, prune=${DO_PRUNE}, dry_run=${DRY_RUN}) ==="
