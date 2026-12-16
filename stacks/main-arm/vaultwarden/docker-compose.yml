@@ -22,6 +22,8 @@ services:
       - "80"
     environment:
       - DOMAIN=https://vault.j1hoon.store
+      # Cloudflare Proxy 경유 시 실제 클라이언트 IP 로깅용
+      - IP_HEADER=CF-Connecting-IP
       - TZ=Asia/Seoul
       - SIGNUPS_ALLOWED=${SIGNUPS_ALLOWED:-false}
       - INVITATIONS_ALLOWED=${INVITATIONS_ALLOWED:-false}

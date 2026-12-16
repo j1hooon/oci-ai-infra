@@ -43,7 +43,7 @@
 1. **OCI 계정 유형 확정 (ADR 완료):** PAYG 계정으로 확정 및 과금 통제 기준 문서화 완료 ([`docs/decisions/0001-account-tier.md`](decisions/0001-account-tier.md)).
 2. **OCI 버킷 Lifecycle Policy 접두사 조정 (완료):** `infra/storage_backup.tf`의 `delete-expired-backups`를 `archives/` 접두사로 한정 적용 완료 (`0 added, 1 changed, 0 destroyed`). `restic/` 저장소는 주 1회 `restic forget --prune`으로만 안전 관리.
 3. **Terraform State 저장소:** 로컬 `terraform.tfstate` 유지 + `restic/tfstate` 암호화 백업 방식 채택 (`docs/runbooks/tfstate-recovery.md` 작성 완료).
-4. **도메인 및 DNS 구성 (완료):** `j1hoon.store`(가비아 DNS) `n8n.j1hoon.store`·`vault.j1hoon.store` → `A 129.225.177.43` 전파 및 HTTPS 운영 중. Coolify(`100.80.50.100:8000`) 및 Uptime Kuma(`100.113.162.108:3001`)는 Tailscale 전용 비공개 유지.
+4. **도메인 및 DNS 구성 (Cloudflare Proxy 전환 완료):** `j1hoon.store` 네임서버를 Cloudflare 무료 플랜으로 이전(`Full (strict)`, Universal SSL Active, `WebSockets ON`, `Bot Fight Mode OFF`, `n8n`·`vault` 주황 구름 Proxied, Security rules에 ACME 예외 및 로그인 Rate limiting 적용). `n8n`(`N8N_PROXY_HOPS=2`)·`vaultwarden`(`IP_HEADER=CF-Connecting-IP`) 실반영 확인 완료. Coolify(`100.80.50.100:8000`) 및 Uptime Kuma(`100.113.162.108:3001`)는 Tailscale 전용 비공개 유지.
 5. **공인 SSH(22) 정책:** `var.admin_cidr` 전용으로 잠겨 있으며, Phase 4 안정화까지 비상 접속용으로 유지.
 6. **예산 알림:** OCI 콘솔의 `free-tier-alert`가 이미 활성이므로 `infra/budget.tf`는 `var.create_budget = false`로 유지.
 
@@ -68,3 +68,4 @@
 | 2026-12-12 | 4 | `infra/storage_backup.tf`, `scripts/backup_to_oci.sh`, `docs/STATUS.md` | OCI Lifecycle `archives/` 접두사 한정 `apply`(`0 add, 1 change, 0 destroy`), Kuma Push URL 쿼리 방어 추가 및 3노드 `restic`/`sqlite3`/`600` 템플릿 사전 설치 완료 |
 | 2026-12-12 | 4 | `scripts/backup_to_oci.sh`, `docs/runbooks/restore.md`, `docs/STATUS.md` | Phase 4 완료: OCI S3 SigV4 `--init`·Coolify 동적 볼륨 탐색 반영, `main-arm`/`ops-amd1` 최초 암호화 백업·Uptime Kuma Push 수신·격리 복원 리허설(`PRAGMA integrity_check=ok`) 및 3노드 크론 활성화 완료 |
 | 2026-12-16 | 4 | `docs/STATUS.md` | Phase 5 사전 보안 감사 및 하드닝 완료: `/data/coolify/source/.env`(`600 9999:root`)·`ops-amd1/.env`(`600`) 권한 강화, 3노드 `rpcbind`(111) 비활성화, 커널 패치(`7.0.0-1020-oracle`) 순차 재부팅 및 전 서비스·Uptime Kuma 11개 모니터 복구 확인 |
+| 2026-12-16 | 5 (Step A) | `stacks/main-arm/n8n/docker-compose.yml`, `stacks/main-arm/vaultwarden/docker-compose.yml`, `docs/architecture.md`, `docs/STATUS.md` | `j1hoon.store` Cloudflare Proxy(`Full (strict)`, ACME 예외·로그인 Rate limit) 전환 완료, `N8N_PROXY_HOPS=2`·`IP_HEADER=CF-Connecting-IP` 실반영 및 Kuma 11개 `UP` 검증 |

@@ -66,14 +66,14 @@ Internet
 
 ---
 
-## 4. 도메인 및 서비스 접근 매핑 (Phase 3)
+## 4. 도메인 및 서비스 접근 매핑 (Phase 3 · Cloudflare Proxy 전환)
 
-> 루트 도메인: `j1hoon.store` (가비아 DNS 직접 관리, Cloudflare 미사용). 공개 서브도메인은 `129.225.177.43`으로 `A` 레코드를 지정하고 Coolify 내장 Traefik HTTP-01 자동 HTTPS를 사용한다.
+> 루트 도메인: `j1hoon.store` (**Cloudflare 무료 플랜 DNS + Proxy(주황 구름)**, `Full (strict)` SSL/TLS, `WebSockets ON`, `Bot Fight Mode OFF`). 공개 서브도메인은 Cloudflare 엣지(Universal SSL) → OCI `129.225.177.43` Coolify 내장 Traefik(Let's Encrypt HTTP-01) 경로로 종단간 암호화된다.
 
 | 엔드포인트 | 대상 노드 | 내부 대상 | 노출 범위 / TLS·인증 | 비고 |
 |---|---|---|---|---|
-| `n8n.j1hoon.store` | `node-main-arm` | n8n (`5678`) | 공개 HTTPS (Traefik HTTP-01) + MCP Bearer Token | `WEBHOOK_URL=https://n8n.j1hoon.store/` |
-| `vault.j1hoon.store` | `node-main-arm` | Vaultwarden (`80`) | 공개 HTTPS (Traefik HTTP-01) + 최초 가입 후 `SIGNUPS_ALLOWED=false` | 비밀번호 관리자 |
+| `n8n.j1hoon.store` | `node-main-arm` | n8n (`5678`) | 공개 HTTPS (Cloudflare Proxy `Full (strict)` → Traefik) + MCP Bearer Token | `WEBHOOK_URL=https://n8n.j1hoon.store/`, `N8N_PROXY_HOPS=2` |
+| `vault.j1hoon.store` | `node-main-arm` | Vaultwarden (`80`) | 공개 HTTPS (Cloudflare Proxy `Full (strict)` → Traefik) + `SIGNUPS_ALLOWED=false` | `IP_HEADER=CF-Connecting-IP` |
 | `http://100.80.50.100:8000` | `node-main-arm` | Coolify UI (`8000`, `6001`, `6002`) | **Tailscale 내부망 또는 SSH 터널 전용** (공인 미노출) | DNS A 레코드 미등록 |
 | `http://100.113.162.108:3001` | `node-ops-amd1` | Uptime Kuma (`3001`) | **Tailscale IP 전용 바인딩** (공인 미노출) | `stacks/ops-amd1/docker-compose.yml` |
 
@@ -96,3 +96,4 @@ Internet
 |---|---|---|
 | 2026-12-11 | Phase 0 / 1 | 초기 아키텍처 문서 작성 (3노드 토폴로지, Security List/NSG 포트 정책, 서브도메인 계획, 백업 버킷 설계) |
 | 2026-12-12 | Phase 3 준비 | `j1hoon.store`(가비아 DNS) 도메인 매핑 확정(`n8n`/`vault` 공개 HTTPS, Coolify/Uptime Kuma Tailscale 비공개 전용) |
+| 2026-12-16 | Phase 5 사전(Step A) | `j1hoon.store` DNS를 Cloudflare 무료 플랜(Proxy `Full (strict)`, `WebSockets ON`, `Bot Fight Mode OFF`)으로 전환, `N8N_PROXY_HOPS=2`·`IP_HEADER=CF-Connecting-IP` 반영 |

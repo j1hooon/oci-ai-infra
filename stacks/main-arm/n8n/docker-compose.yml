@@ -25,7 +25,8 @@ services:
       - N8N_PROTOCOL=https
       - WEBHOOK_URL=https://n8n.j1hoon.store/
       - N8N_EDITOR_BASE_URL=https://n8n.j1hoon.store/
-      - N8N_PROXY_HOPS=1
+      # Cloudflare Proxy(Hop 1) -> Coolify Traefik(Hop 2) -> n8n 이므로 2홉으로 지정
+      - N8N_PROXY_HOPS=2
       - GENERIC_TIMEZONE=Asia/Seoul
       - TZ=Asia/Seoul
       - NODE_OPTIONS=--max-old-space-size=1024
