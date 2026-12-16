@@ -1,0 +1,70 @@
+# STATUS
+- Last updated: 2026-12-16
+- Current Phase: 4 완료 (보안 감사·하드닝·커널 패치 재부팅 완료) → Phase 5 고도화 준비 (일일 암호화 백업·주간 prune·Uptime Kuma 11개 모니터·3노드 보안 하드닝 검증 완료)
+
+## Nodes
+| Node | Shape | OCPU | RAM | Disk(limit/used) | Public IP | Tailscale IP | 역할 |
+|---|---|---|---|---|---|---|---|
+| node-main-arm | VM.Standard.A1.Flex | 2 | 12GB | 100GB / 10% (여유 87GB) | 129.225.177.43 | 100.80.50.100 | Coolify, n8n(원격 MCP), Vaultwarden, 웹/API |
+| node-ops-amd1 | VM.Standard.E2.1.Micro | 1/8 | 1GB(+2GB swap) | 50GB / 14% (여유 42GB) | 129.225.221.137 | 100.113.162.108 (Exit Node) | Tailscale Exit Node, Uptime Kuma |
+| node-worker-amd2 | VM.Standard.E2.1.Micro | 1/8 | 1GB(+2GB swap) | 50GB / 12% (여유 42GB) | 161.33.33.74 | 100.75.250.37 | 봇, 크롤러, 독립 실행 MCP 서버 |
+
+## Free-tier Budget
+| 항목 | 한도 | 사용 | 여유 |
+|---|---|---|---|
+| ARM OCPU / RAM | 2 / 12GB | 2 / 12GB | 0 / 0GB (Zero-Headroom) |
+| AMD Micro | 2대 | 2대 | 0대 |
+| Block Storage | 200GB | 200GB (100+50+50) | 0GB (Zero-Headroom) |
+| Object Storage | 10GB (보수적/PAYG Standard) | ~5.42MiB (`main-arm` 2.45MiB + `ops-amd1` 2.98MiB, 각 5스냅샷) | ~10GB |
+| Object API 요청(월) | 50,000 | ~100 (일 1회 백업 / 주 1회 prune) | ~49,900 |
+| Outbound(월) | 10TB | ~0GB (Tailscale Exit Node 개통 — 지속 추적) | 10TB |
+
+## Services
+| 서비스 | 노드 | 포트 | 도메인 | 이미지:태그 | 아키텍처 | mem_limit |
+|---|---|---|---|---|---|---|
+| Tailscale Mesh / Exit Node | 전 노드 (`node-ops-amd1` Exit) | UDP 41641 (`node-ops-amd1`) | - | apt (`tailscale`) | arm64 / amd64 | 호스트 서비스 |
+| Uptime Kuma | `node-ops-amd1` | `100.113.162.108:3001` (Tailscale 전용) | - | `louislam/uptime-kuma:2.5.13-slim` | amd64 | `384m` |
+| Coolify (+ Traefik v3.8) | `node-main-arm` | `100.80.50.100:8000` (Tailscale 전용), `80`/`443` 공개 | - | `coollabsio/coolify:4.7.10` | arm64 | Coolify 관리 스택 |
+| n8n | `node-main-arm` | `5678` (내부, Traefik 경유) | `https://n8n.j1hoon.store` | `n8nio/n8n:3.6.2` | arm64 | `1536m` |
+| Vaultwarden | `node-main-arm` | `80` (내부, Traefik 경유) | `https://vault.j1hoon.store` | `vaultwarden/server:1.37.5` | arm64 | `512m` |
+
+## Backups
+- 마지막 백업 성공: `2026-12-16 02:45 KST` (12/12~12/16 5일 연속 성공, 12/13 일요일 주간 `prune` 정상 완료 — `main-arm` `e6997df7` / `ops-amd1` `e742244e`)
+- 마지막 복원 리허설: `2026-12-12` **성공** (격리 `/tmp/restore-drill`: Vaultwarden·n8n·Uptime Kuma SQLite `PRAGMA integrity_check = ok`, Coolify SQL 덤프 90개 테이블·`.env` `APP_KEY`·SSH 키 3개 확인 후 임시 폴더 정리)
+- 암호화 키 오프라인 보관 확인: Y (`RESTIC_PASSWORD`, Customer Secret Key, `N8N_ENCRYPTION_KEY`, Vaultwarden 2FA 복구 코드)
+- 백업 버킷: `oci-osaka-encrypted-backups` (`archives/` 30일 자동 만료 + 미완료 멀티파트 1일 정리, `restic/` 주 1회 `forget --prune`)
+- 자동화 크론: `node-main-arm` 02:30 KST(일요일 prune), `node-ops-amd1` 02:45 KST(일요일 prune), 3노드 공통 6시간마다 루트 디스크 >=80% Discord 경보
+- 하트비트·알림: Uptime Kuma Push(`Backup: node-main-arm`, `Backup: node-ops-amd1`) UP 수신 확인 + Discord Webhook 연동 완료
+
+## Maintenance / Patch Window
+- 커널 패치 재부팅 윈도우: 매주 일요일 04:00 KST (`unattended-upgrades` 자동 재부팅 비활성화, 계획 재부팅 운영)
+
+## Open Issues / Decisions Pending
+1. **OCI 계정 유형 확정 (ADR 완료):** PAYG 계정으로 확정 및 과금 통제 기준 문서화 완료 ([`docs/decisions/0001-account-tier.md`](decisions/0001-account-tier.md)).
+2. **OCI 버킷 Lifecycle Policy 접두사 조정 (완료):** `infra/storage_backup.tf`의 `delete-expired-backups`를 `archives/` 접두사로 한정 적용 완료 (`0 added, 1 changed, 0 destroyed`). `restic/` 저장소는 주 1회 `restic forget --prune`으로만 안전 관리.
+3. **Terraform State 저장소:** 로컬 `terraform.tfstate` 유지 + `restic/tfstate` 암호화 백업 방식 채택 (`docs/runbooks/tfstate-recovery.md` 작성 완료).
+4. **도메인 및 DNS 구성 (완료):** `j1hoon.store`(가비아 DNS) `n8n.j1hoon.store`·`vault.j1hoon.store` → `A 129.225.177.43` 전파 및 HTTPS 운영 중. Coolify(`100.80.50.100:8000`) 및 Uptime Kuma(`100.113.162.108:3001`)는 Tailscale 전용 비공개 유지.
+5. **공인 SSH(22) 정책:** `var.admin_cidr` 전용으로 잠겨 있으며, Phase 4 안정화까지 비상 접속용으로 유지.
+6. **예산 알림:** OCI 콘솔의 `free-tier-alert`가 이미 활성이므로 `infra/budget.tf`는 `var.create_budget = false`로 유지.
+
+## Work Log
+| 날짜 | Phase | 변경 파일 | 작업 요약 |
+|---|---|---|---|
+| 2026-12-11 | 0 / 1 | `docs/STATUS.md`, `docs/architecture.md`, `infra/*.tf`, `infra/scripts/retry_apply.{sh,ps1}` | Phase 0 문서 마무리 및 Phase 1 Terraform 인프라·재시도 스크립트 작성 |
+| 2026-12-11 | 1 | `scripts/verify.sh` | OCI 문자열 직렬화(`boot_volume_size_in_gbs`) 합산 버그 수정(`tonumber`) 및 `make plan` 검증 통과 (`PASS 31 / FAIL 0`) |
+| 2026-12-11 | 1 | `docs/STATUS.md` | 단발 `terraform apply` 실행: 8개 생성 완료(네트워크 7 + 버킷 1), 컴퓨트 3대 `Out of host capacity` 및 Lifecycle IAM 권한 오류 확인 후 중단 |
+| 2026-12-11 | 1 | `scripts/verify.sh` | 4번 시크릿 스캔에서 `.gitignore` 대상 `*.log` 제외(`--exclude='*.log'`) 반영 |
+| 2026-12-12 | 1 | `docs/STATUS.md` | Phase 1 완료 반영: 12개 리소스(3노드·네트워크·백업 버킷/Lifecycle) 생성 및 3노드 SSH·아키텍처·메모리 확인 완료 |
+| 2026-12-12 | 2 | `scripts/bootstrap_arm.sh`, `scripts/bootstrap_amd.sh`, `scripts/setup_tailscale_exit.sh`, `docs/runbooks/tailscale.md`, `docs/STATUS.md` | Phase 2 Step 1: 3노드 부트스트랩·Tailscale 스크립트 및 Runbook 작성, 재부팅 윈도우(일요일 04:00 KST) 반영 |
+| 2026-12-12 | 2 | `scripts/bootstrap_arm.sh`, `docs/runbooks/tailscale.md`, `docs/STATUS.md` | Phase 2 Step 2: 3노드 순차 부트스트랩·새 SSH 검증·`netfilter-persistent save` 및 `setup_tailscale_exit.sh` 배포 완료 (`sshd -T` `without-password` 정규 출력 반영) |
+| 2026-12-12 | 2 | `docs/STATUS.md` | Phase 2 완료: 3노드 Tailscale 메시·`node-ops-amd1` Exit Node 승인, 순차 재부팅 후 Swap·Docker·fail2ban·iptables(`ts-forward`)·Tailscale 복구 검증 완료 |
+| 2026-12-12 | 3 | `stacks/ops-amd1/docker-compose.yml`, `stacks/ops-amd1/.env.example`, `docs/runbooks/coolify.md`, `docs/runbooks/n8n-mcp.md`, `docs/architecture.md`, `docs/STATUS.md` | Phase 3 계획·Runbook 및 Uptime Kuma Compose 스택 작성 (`j1hoon.store` 가비아 DNS 매핑 반영) |
+| 2026-12-12 | 3 | `docs/runbooks/coolify.md`, `docs/STATUS.md` | 1단계 Coolify `install.sh` 사전 분석(`DOCKER_ADDRESS_POOL_BASE=172.20.0.0/16` 필수 발견) + 2단계 `node-ops-amd1` Uptime Kuma 배포·`healthy` 및 `100.113.162.108:3001` 전용 바인딩 검증 완료 |
+| 2026-12-12 | 3 | `docs/STATUS.md` | 1단계 `node-main-arm` Coolify `4.7.10` 설치 완료 (`172.20.1.0/24` 할당, `daemon.json` `10m×3`, `sshd -T`, `iptables` `ts-input`/`ts-forward`, 8000/6001/6002 공인 차단 검증 및 `/tmp/coolify-install.sh` 삭제) |
+| 2026-12-12 | 3 | `stacks/main-arm/n8n/docker-compose.yml`, `stacks/main-arm/n8n/.env.example`, `docs/runbooks/n8n-mcp.md`, `docs/STATUS.md` | 3단계 `n8n.j1hoon.store` Coolify 배포용 Compose(`n8nio/n8n:3.6.2` arm64, `mem_limit: 1536m`) 작성 및 DNS 전파 확인 |
+| 2026-12-12 | 3 | `stacks/main-arm/vaultwarden/docker-compose.yml`, `stacks/main-arm/vaultwarden/.env.example`, `docs/runbooks/coolify.md`, `docs/STATUS.md` | `n8n.j1hoon.store` 원격 검증 통과(Let's Encrypt HTTPS·`/healthz`·`healthy`·`172.20.3.2`·5678 비노출) 및 `vault.j1hoon.store`(`vaultwarden/server:1.37.5`) 배포 스택 준비 |
+| 2026-12-12 | 3 | `docs/STATUS.md` | Phase 3 완료: `vault.j1hoon.store` 원격 검증 통과(Let's Encrypt HTTPS·`/alive`·`healthy`·`512m`·`172.20.4.2`·호스트 80 미노출·신규 가입 `HTTP 400` 차단 확인) |
+| 2026-12-12 | 4 | `scripts/backup_to_oci.sh`, `scripts/backup.env.example`, `docs/runbooks/restore.md`, `docs/runbooks/tfstate-recovery.md`, `docs/decisions/0001-account-tier.md`, `docs/STATUS.md` | Phase 4 Step 1: `restic` 암호화 백업·디스크/하트비트 스크립트, 복원·tfstate 복구 Runbook, PAYG 계정 ADR 작성 및 OCI Lifecycle `restic` 충돌 사전 식별 |
+| 2026-12-12 | 4 | `infra/storage_backup.tf`, `scripts/backup_to_oci.sh`, `docs/STATUS.md` | OCI Lifecycle `archives/` 접두사 한정 `apply`(`0 add, 1 change, 0 destroy`), Kuma Push URL 쿼리 방어 추가 및 3노드 `restic`/`sqlite3`/`600` 템플릿 사전 설치 완료 |
+| 2026-12-12 | 4 | `scripts/backup_to_oci.sh`, `docs/runbooks/restore.md`, `docs/STATUS.md` | Phase 4 완료: OCI S3 SigV4 `--init`·Coolify 동적 볼륨 탐색 반영, `main-arm`/`ops-amd1` 최초 암호화 백업·Uptime Kuma Push 수신·격리 복원 리허설(`PRAGMA integrity_check=ok`) 및 3노드 크론 활성화 완료 |
+| 2026-12-16 | 4 | `docs/STATUS.md` | Phase 5 사전 보안 감사 및 하드닝 완료: `/data/coolify/source/.env`(`600 9999:root`)·`ops-amd1/.env`(`600`) 권한 강화, 3노드 `rpcbind`(111) 비활성화, 커널 패치(`7.0.0-1020-oracle`) 순차 재부팅 및 전 서비스·Uptime Kuma 11개 모니터 복구 확인 |

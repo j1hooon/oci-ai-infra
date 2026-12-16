@@ -1,0 +1,40 @@
+# stacks/ops-amd1/docker-compose.yml
+# 대상 노드: node-ops-amd1 (VM.Standard.E2.1.Micro, amd64, 1GB RAM + 2GB Swap)
+# 역할: node-main-arm 및 핵심 서비스 외부 감시 (Uptime Kuma)
+#
+# 보안 및 가드레일 (AGENTS.md 2.3·8장, oci-gotchas.md 4·10장):
+# - Tailscale IP(100.113.162.108)에만 바인딩해 공인 IP(129.225.221.137) 노출을 원천 차단한다.
+# - 재부팅 시 tailscale0 인터페이스 기동 경합을 막기 위해 호스트에 net.ipv4.ip_nonlocal_bind = 1 을 적용한다.
+# - 1GB RAM OOM 방지를 위해 slim 이미지 + mem_limit/memswap_limit/cpus 를 엄격히 제한한다.
+
+services:
+  uptime-kuma:
+    image: louislam/uptime-kuma:2.5.13-slim
+    container_name: uptime-kuma
+    restart: unless-stopped
+    mem_limit: 384m
+    memswap_limit: 640m
+    cpus: "0.50"
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "${UPTIME_KUMA_BIND_IP:-100.113.162.108}:3001:3001"
+    environment:
+      - TZ=Asia/Seoul
+    volumes:
+      - uptime-kuma-data:/app/data
+    healthcheck:
+      test: ["CMD-SHELL", "extra/healthcheck"]
+      interval: 60s
+      timeout: 30s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  uptime-kuma-data:
+    name: uptime-kuma-data

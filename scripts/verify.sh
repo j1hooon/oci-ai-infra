@@ -209,12 +209,12 @@ fi
 section "4. 시크릿 / 커밋 금지 파일"
 # ---------------------------------------------------------------------------
 PEM_PAT='-----BEGIN [A-Z ]*PRIV''ATE KEY-----'
-# image OCID 는 공개 값(플랫폼 이미지)이라 제외한다. tfplan* 은 make plan 이 만드는 생성물(.gitignore 대상)이라 제외한다.
+# image OCID 는 공개 값(플랫폼 이미지)이라 제외한다. tfplan* / *.log 는 .gitignore 대상 로컬 생성물이라 제외한다.
 SECRET_PAT="ocid1\\.(tenancy|user|compartment|instance)\\.oc1\\.[a-z0-9-]*\\.[a-z0-9]{20,}|${PEM_PAT}|tskey-(auth|api)-[A-Za-z0-9]{10,}"
 sec_hits="$(grep -rInE "$SECRET_PAT" . \
   --exclude-dir=.git --exclude-dir=.terraform --exclude='*.example' --exclude='verify.sh' \
   --exclude='*.tfstate*' --exclude='*.tfvars' --exclude='.env' \
-  --exclude='tfplan*' --exclude='*.tfplan' 2>/dev/null | sed -E 's/(.{0,120}).*/\1/' || true)"
+  --exclude='tfplan*' --exclude='*.tfplan' --exclude='*.log' 2>/dev/null | sed -E 's/(.{0,120}).*/\1/' || true)"
 if [ -n "$sec_hits" ]; then
   fail "하드코딩 시크릿/OCID 의심 패턴 (값은 출력하지 않음, 위치만 확인):"
   printf '%s\n' "$sec_hits" | cut -d: -f1,2 | sed 's/^/        /'
@@ -358,15 +358,16 @@ elif ! has_cmd jq; then
 else
   echo "        plan: $PLAN_JSON"
   # 인스턴스/볼륨 합산: arm_ocpu, arm_ram, amd_count, other_shapes, boot_total, vol_total, unknown_count
+  # 참고: oracle/oci 프로바이더는 boot_volume_size_in_gbs/size_in_gbs 를 문자열로 직렬화하므로 tonumber 로 합산한다.
   row="$(jq -r --arg arm "$ARM_SHAPE" --arg amd "$AMD_SHAPE" '
     [.planned_values | .. | objects | select(.type? == "oci_core_instance" and .mode? == "managed") | .values] as $inst
-    | [.planned_values | .. | objects | select(.type? == "oci_core_volume" and .mode? == "managed") | (.values.size_in_gbs // 0)] as $vols
+    | [.planned_values | .. | objects | select(.type? == "oci_core_volume" and .mode? == "managed") | ((.values.size_in_gbs // 0) | tonumber? // 0)] as $vols
     | [
-        ([$inst[] | select(.shape == $arm) | (.shape_config[0].ocpus // 0)] | add // 0),
-        ([$inst[] | select(.shape == $arm) | (.shape_config[0].memory_in_gbs // 0)] | add // 0),
+        ([$inst[] | select(.shape == $arm) | ((.shape_config[0].ocpus // 0) | tonumber? // 0)] | add // 0),
+        ([$inst[] | select(.shape == $arm) | ((.shape_config[0].memory_in_gbs // 0) | tonumber? // 0)] | add // 0),
         ([$inst[] | select(.shape == $amd)] | length),
         ([$inst[] | select(.shape != $arm and .shape != $amd) | (.shape // "unknown")] | join(",") | if . == "" then "-" else . end),
-        ([$inst[] | (.source_details[0].boot_volume_size_in_gbs // 0)] | add // 0),
+        ([$inst[] | ((.source_details[0].boot_volume_size_in_gbs // 0) | tonumber? // 0)] | add // 0),
         ($vols | add // 0),
         ([$inst[] | select((.source_details[0].boot_volume_size_in_gbs // null) == null
                      or (.shape == $arm and ((.shape_config[0].ocpus // null) == null or (.shape_config[0].memory_in_gbs // null) == null)))] | length)

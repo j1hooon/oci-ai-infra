@@ -1,0 +1,98 @@
+# Architecture — OCI Osaka Always Free Infrastructure
+
+오사카 리전(`ap-osaka-1`, 단일 AD) Always Free 한도($0) 내에서 운영하는 3노드 인프라의 네트워크, 포트, 서브도메인, 백업 설계 문서이다.
+
+---
+
+## 1. 노드 토폴로지 및 자원 배분
+
+| 노드 | Shape | 아키텍처 | OCPU / RAM | 부트 볼륨 (VPU) | 주요 역할 |
+|---|---|---|---|---|---|
+| `node-main-arm` | `VM.Standard.A1.Flex` | `arm64` | 2 OCPU / 12GB | 100GB (10) | Coolify, Traefik/Caddy(80/443), n8n(원격 MCP), Vaultwarden, 웹/API |
+| `node-ops-amd1` | `VM.Standard.E2.1.Micro` | `amd64` | 1/8 OCPU / 1GB (+2GB Swap) | 50GB (10) | Tailscale Exit Node(일본 IP VPN), Uptime Kuma 모니터링 |
+| `node-worker-amd2` | `VM.Standard.E2.1.Micro` | `amd64` | 1/8 OCPU / 1GB (+2GB Swap) | 50GB (10) | 봇, 크롤러, 독립 실행 MCP 서버 및 경량 워커 |
+
+* **합계:** ARM 2 OCPU / 12GB RAM, AMD 2대, Block Storage 200GB (추가 블록 볼륨 및 OCI 볼륨 백업 정책 미사용).
+* **OS:** Canonical Ubuntu 24.04 LTS (아키텍처별 이미지 조회, `ignore_changes` + `prevent_destroy = true`로 강제 재생성 차단).
+
+---
+
+## 2. 네트워크 구조 (`infra/network.tf`)
+
+```text
+Internet
+   │
+   ▼
+[Internet Gateway]
+   │
+   ▼
+[VCN: 10.0.0.0/16] (oci-osaka-vcn)
+   └── [Public Subnet: 10.0.1.0/24] (Security List: public_sl)
+         ├── node-main-arm      (Public IP, 80/443, SSH via admin_cidr)
+         ├── node-ops-amd1      (Public IP, SSH via admin_cidr + NSG: UDP 41641)
+         └── node-worker-amd2   (Public IP, SSH via admin_cidr)
+```
+
+* **단일 방화벽 원칙:** 호스트에서 `UFW`를 활성화하지 않고 **OCI Security List + NSG**를 단일 방화벽으로 운영한다. Phase 2 부트스트랩 시 OCI Ubuntu 기본 `iptables`의 `REJECT` 규칙만 멱등하게 제거한다.
+* **NAT Gateway / OCI Load Balancer 미사용:** 비용 발생(또는 관리 복잡도) 방지를 위해 모든 노드는 Public Subnet에 배치하고, 인바운드 프록시는 `node-main-arm`의 Coolify 내장 프록시(Traefik/Caddy)를 사용한다.
+
+---
+
+## 3. 포트 및 접근 제어 정책
+
+### 인바운드 (Ingress)
+
+| 대상 | 프로토콜 / 포트 | 허용 소스 | 적용 리소스 | 용도 및 비고 |
+|---|---|---|---|---|
+| 전체 노드 | TCP `22` | `var.admin_cidr` (`/32` 권장) | `public_sl` | 초기 SSH 관리 접속. `0.0.0.0/0` 절대 금지. Tailscale 개통 후 내부망으로 전환 예정 |
+| 전체 노드 | TCP `80`, `443` | `0.0.0.0/0` | `public_sl` | HTTP/HTTPS 웹 서비스 및 Let's Encrypt 인증 (`node-main-arm` Coolify 프록시 수신) |
+| 전체 노드 | ICMP Type 3 Code 4 | `0.0.0.0/0` | `public_sl` | Path MTU Discovery |
+| 전체 노드 | ICMP Type 3 | `10.0.0.0/16` (VCN) | `public_sl` | VCN 내부 네트워크 진단 |
+| `node-ops-amd1` 전용 | UDP `41641` | `0.0.0.0/0` | `tailscale_exit_nsg` | Tailscale 직접 연결(WireGuard) / Exit Node |
+
+### 외부 공개 절대 금지 포트 (내부망/SSH 터널 전용)
+
+| 포트 | 서비스 | 접근 방법 |
+|---|---|---|
+| TCP `8000` | Coolify Web UI | `ssh -L 8000:localhost:8000 ubuntu@<ARM_IP>` 또는 Tailscale 내부망 |
+| TCP `6001`, `6002` | Coolify Soketi(실시간 로그/터미널) | Tailscale 내부망 또는 리버스 프록시 + 인증 |
+| TCP `3001` | Uptime Kuma (`node-ops-amd1`) | Tailscale 내부망 또는 HTTPS 리버스 프록시 |
+
+### 아웃바운드 (Egress)
+
+| 대상 | 프로토콜 / 포트 | 목적지 | 비고 |
+|---|---|---|---|
+| 전체 노드 | All | `0.0.0.0/0` | 패키지 업데이트, 컨테이너 이미지 풀, OCI Object Storage 백업, Tailscale Exit Node |
+
+---
+
+## 4. 도메인 및 서비스 접근 매핑 (Phase 3)
+
+> 루트 도메인: `j1hoon.store` (가비아 DNS 직접 관리, Cloudflare 미사용). 공개 서브도메인은 `129.225.177.43`으로 `A` 레코드를 지정하고 Coolify 내장 Traefik HTTP-01 자동 HTTPS를 사용한다.
+
+| 엔드포인트 | 대상 노드 | 내부 대상 | 노출 범위 / TLS·인증 | 비고 |
+|---|---|---|---|---|
+| `n8n.j1hoon.store` | `node-main-arm` | n8n (`5678`) | 공개 HTTPS (Traefik HTTP-01) + MCP Bearer Token | `WEBHOOK_URL=https://n8n.j1hoon.store/` |
+| `vault.j1hoon.store` | `node-main-arm` | Vaultwarden (`80`) | 공개 HTTPS (Traefik HTTP-01) + 최초 가입 후 `SIGNUPS_ALLOWED=false` | 비밀번호 관리자 |
+| `http://100.80.50.100:8000` | `node-main-arm` | Coolify UI (`8000`, `6001`, `6002`) | **Tailscale 내부망 또는 SSH 터널 전용** (공인 미노출) | DNS A 레코드 미등록 |
+| `http://100.113.162.108:3001` | `node-ops-amd1` | Uptime Kuma (`3001`) | **Tailscale IP 전용 바인딩** (공인 미노출) | `stacks/ops-amd1/docker-compose.yml` |
+
+---
+
+## 5. 백업 및 스토리지 아키텍처 (`infra/storage_backup.tf`)
+
+* **백업 저장소:** OCI Object Storage 버킷 1개 (`NoPublicAccess`, `Standard` 티어, 버저닝/Auto-Tiering 비활성화, `prevent_destroy = true`).
+* **보수적 한도 관리:** Always Free 계정 유형과 무관하게 안전하도록 **Standard 10GB / 월 API 요청 50,000건 이내**로 설계한다.
+* **Lifecycle Policy:**
+  1. `delete-expired-backups`: 기본 `30일` 경과 객체 자동 삭제 (`var.backup_retention_days`).
+  2. `abort-incomplete-multipart-uploads`: `1일` 경과 미완료 멀티파트 업로드 자동 중단.
+* **암호화:** Phase 4에서 `restic` 또는 `rclone`으로 클라이언트 측 암호화 후 업로드하며, 암호화 키는 서버 외부(오프라인)에 별도 보관한다.
+
+---
+
+## 6. 변경 이력
+
+| 날짜 | Phase | 변경 내용 |
+|---|---|---|
+| 2026-12-11 | Phase 0 / 1 | 초기 아키텍처 문서 작성 (3노드 토폴로지, Security List/NSG 포트 정책, 서브도메인 계획, 백업 버킷 설계) |
+| 2026-12-12 | Phase 3 준비 | `j1hoon.store`(가비아 DNS) 도메인 매핑 확정(`n8n`/`vault` 공개 HTTPS, Coolify/Uptime Kuma Tailscale 비공개 전용) |

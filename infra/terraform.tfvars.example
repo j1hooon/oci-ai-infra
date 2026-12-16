@@ -1,0 +1,35 @@
+# ===========================================================================
+# terraform.tfvars.example
+# 이 파일을 infra/terraform.tfvars 로 복사한 뒤 실제 값을 입력하세요.
+# 주의: infra/terraform.tfvars 는 .gitignore 대상이며 절대 커밋하지 마세요.
+# ===========================================================================
+
+# --- [필수] OCI API 인증 정보 (OCI 콘솔 > 프로필 > API 키에서 확인) ---
+tenancy_ocid     = "ocid1.tenancy.oc1..REPLACE_WITH_YOUR_TENANCY_OCID"
+user_ocid        = "ocid1.user.oc1..REPLACE_WITH_YOUR_USER_OCID"
+fingerprint      = "00:11:22:33:44:55:66:77:88:99:aa:bb:cc:dd:ee:ff"
+private_key_path = "C:/Users/YOUR_USER/.oci/oci_api_key.pem"
+
+# 루트 컴파트먼트를 그대로 쓰려면 비워 두세요. 별도 컴파트먼트 사용 시 OCID 입력.
+compartment_ocid = ""
+
+# --- [필수] SSH 접속 제어 및 공개키 ---
+# 현재 공인 IP 확인 후 /32 형태로 입력 (예: "203.0.113.10/32"). 0.0.0.0/0 금지.
+admin_cidr          = "203.0.113.10/32"
+ssh_public_key_path = "C:/Users/YOUR_USER/.ssh/oci_id_ed25519.pub"
+
+# --- [선택] 리전 / 프로젝트 이름 / 백업 버킷 ---
+# region                = "ap-osaka-1"
+# project_prefix        = "oci-osaka"
+# backup_bucket_name    = "oci-osaka-encrypted-backups"
+# backup_retention_days = 30
+
+# --- [선택] OS 이미지 OCID 직접 고정 (비우면 Canonical Ubuntu 24.04 자동 조회) ---
+# 최초 생성 이후에는 lifecycle.ignore_changes 로 이미지 변경에 따른 재생성이 차단됩니다.
+# ubuntu_version = "24.04"
+# arm_image_id   = ""
+# amd_image_id   = ""
+
+# --- [선택] 월 $1 예산 알림 (콘솔에 free-tier-alert 가 이미 활성이므로 기본 false 유지) ---
+# create_budget      = false
+# budget_alert_email = "you@example.com"

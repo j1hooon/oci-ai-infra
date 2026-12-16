@@ -1,0 +1,48 @@
+# stacks/main-arm/vaultwarden/docker-compose.yml
+# 대상 노드: node-main-arm (VM.Standard.A1.Flex, arm64, 2 OCPU / 12GB RAM)
+# 배포 방식: Coolify UI > Add New Resource > Docker Compose Empty 에 그대로 붙여넣기
+#
+# 보안 및 가드레일 (AGENTS.md 2.3·8장, docs/runbooks/coolify.md 3.2~3.4절):
+# - 호스트 포트를 노출하지 않고 expose: ["80"] 만 선언해 Coolify 내장 Traefik(80/443)을 통해서만 수신한다.
+# - Coolify UI 서비스 설정의 Domains 에 `https://vault.j1hoon.store:80` 을 지정해 HTTP-01 자동 HTTPS 를 활성화한다.
+# - 기본값은 fail-closed(SIGNUPS_ALLOWED=false)이며, 최초 본인 계정 생성 시에만 Coolify 환경변수에
+#   SIGNUPS_ALLOWED=true 를 일시 지정한 뒤 계정·2FA 설정 직후 false 로 되돌리고 재배포한다.
+# - 고정 멀티아키(arm64/amd64) 버전 태그 사용(:latest 금지).
+
+services:
+  vaultwarden:
+    image: vaultwarden/server:1.37.5
+    restart: unless-stopped
+    mem_limit: 512m
+    memswap_limit: 768m
+    cpus: "0.50"
+    security_opt:
+      - no-new-privileges:true
+    expose:
+      - "80"
+    environment:
+      - DOMAIN=https://vault.j1hoon.store
+      - TZ=Asia/Seoul
+      - SIGNUPS_ALLOWED=${SIGNUPS_ALLOWED:-false}
+      - INVITATIONS_ALLOWED=${INVITATIONS_ALLOWED:-false}
+      - SHOW_PASSWORD_HINT=false
+      - WEBSOCKET_ENABLED=true
+      - LOG_LEVEL=warn
+      - EXTENDED_LOGGING=true
+    volumes:
+      - vaultwarden-data:/data
+    healthcheck:
+      test: ["CMD", "/healthcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  vaultwarden-data:
+    name: vaultwarden-data
