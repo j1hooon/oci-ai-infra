@@ -1,0 +1,205 @@
+{
+  "name": "[C1] AI Notification Hub",
+  "nodes": [
+    {
+      "id": "hub-webhook",
+      "name": "AI Hub Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "c1-ai-notification-hub",
+      "position": [
+        -620,
+        160
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_CRED_WEBHOOK_AUTH",
+          "name": "AI Hub Webhook Auth (X-Webhook-Secret)"
+        }
+      },
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ai-hub",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      }
+    },
+    {
+      "id": "hub-manual-trigger",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -840,
+        380
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "hub-sample-payload",
+      "name": "Sample Hub Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -620,
+        380
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Sample webhook payload for local Manual Trigger testing.\nreturn [\n  {\n    json: {\n      body: {\n        lane: 'LONG',\n        title: 'OCI 오사카 인프라 일일 테스트 브리핑',\n        source: 'manual-test',\n        prompt:\n          '<article><h1>OCI Always Free Update</h1><script>alert(\"noise\")</script><p>node-main-arm (2 OCPU / 12GB)과 node-ops-amd1, node-worker-amd2 3노드가 정상 운영 중입니다.</p><p>핵심 포인트 3줄로 정리해 주세요.</p></article>',\n        json_mode: false,\n        max_tokens: 1024,\n      },\n    },\n  },\n];"
+      }
+    },
+    {
+      "id": "hub-clean",
+      "name": "Clean & Normalize Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -360,
+        260
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Normalize incoming Webhook / Manual payload and strip HTML/script/style noise.\nconst raw = $input.first()?.json ?? {};\nconst payload = raw.body && typeof raw.body === 'object' ? raw.body : raw;\n\nfunction stripHtmlAndNoise(input) {\n  if (typeof input !== 'string') return '';\n  return input\n    .replace(/<script[\\s\\S]*?<\\/script>/gi, ' ')\n    .replace(/<style[\\s\\S]*?<\\/style>/gi, ' ')\n    .replace(/<!--[\\s\\S]*?-->/g, ' ')\n    .replace(/<\\/?(p|div|br|li|h[1-6]|tr|section|article)[^>]*>/gi, '\\n')\n    .replace(/<[^>]+>/g, ' ')\n    .replace(/&nbsp;/gi, ' ')\n    .replace(/&amp;/gi, '&')\n    .replace(/&lt;/gi, '<')\n    .replace(/&gt;/gi, '>')\n    .replace(/&quot;/gi, '\"')\n    .replace(/&#39;/gi, \"'\")\n    .replace(/[ \\t]+/g, ' ')\n    .replace(/\\n{3,}/g, '\\n\\n')\n    .trim();\n}\n\nconst validLanes = ['FAST', 'LONG', 'SMART', 'EMBED'];\nconst requestedLane = String(payload.lane || 'LONG').trim().toUpperCase();\nconst lane = validLanes.includes(requestedLane) ? requestedLane : 'LONG';\n\nconst title = stripHtmlAndNoise(String(payload.title || 'AI Hub Notification')).slice(0, 120);\nconst source = stripHtmlAndNoise(String(payload.source || 'webhook')).slice(0, 60);\nconst rawText = payload.prompt ?? payload.content ?? payload.text ?? '';\nconst prompt = stripHtmlAndNoise(String(rawText));\n\nif (!prompt) {\n  throw new Error('AI Notification Hub requires non-empty \"prompt\" (or \"content\"/\"text\") in JSON body.');\n}\n\nconst defaultSystem =\n  lane === 'EMBED'\n    ? ''\n    : 'You are a concise Korean technical briefing assistant. Summarize clearly with bullet points and avoid filler.';\n\nconst system =\n  typeof payload.system === 'string' && payload.system.trim()\n    ? stripHtmlAndNoise(payload.system)\n    : defaultSystem;\n\nconst json_mode = Boolean(payload.json_mode);\nconst max_tokens = Number(payload.max_tokens) > 0 ? Number(payload.max_tokens) : undefined;\nconst notify_discord = payload.notify_discord !== false;\n\nreturn [\n  {\n    json: {\n      lane,\n      system,\n      prompt,\n      json_mode,\n      ...(max_tokens ? { max_tokens } : {}),\n      meta: {\n        title,\n        source,\n        notify_discord,\n      },\n    },\n  },\n];"
+      }
+    },
+    {
+      "id": "hub-call-gateway",
+      "name": "Call Core LLM Gateway",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        -100,
+        260
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_CORE_LLM_GATEWAY_WORKFLOW_ID",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "hub-format-discord",
+      "name": "Format & Split for Discord",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        160,
+        260
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Format gateway response and split into Discord-safe chunks (<= 1,950 chars).\nconst meta = $('Clean & Normalize Input').first().json.meta || {};\nconst res = $input.first()?.json ?? {};\n\nif (meta.notify_discord === false) {\n  return [];\n}\n\nconst title = meta.title || 'AI Hub Notification';\nconst source = meta.source || 'webhook';\nconst lane = res.lane || 'UNKNOWN';\n\nlet fullText = '';\n\nif (!res.ok) {\n  const attemptsSummary = Array.isArray(res.attempts)\n    ? res.attempts.map((a) => `${a.provider}:${a.status}`).join(', ')\n    : 'none';\n  fullText = [\n    `⚠️ **[${source}] ${title} — LLM 호출 실패**`,\n    `\\`lane=${lane} | fallback=${Boolean(res.fallback_used)}\\``,\n    `오류: ${res.error || 'Unknown error'}`,\n    `시도 내역: ${attemptsSummary}`,\n  ].join('\\n');\n} else if (lane === 'EMBED' && Array.isArray(res.embedding)) {\n  const preview = res.embedding.slice(0, 5).map((v) => Number(v).toFixed(4)).join(', ');\n  fullText = [\n    `✅ **[${source}] ${title}**`,\n    `\\`lane=${lane} | ${res.provider}/${res.model} | fallback=${Boolean(res.fallback_used)}\\``,\n    `임베딩 생성 완료: **${res.embedding.length}차원**`,\n    `미리보기: \\`[${preview}, ...]\\``,\n  ].join('\\n');\n} else {\n  const header = [\n    `**[${source}] ${title}**`,\n    `\\`lane=${lane} | ${res.provider}/${res.model} | fallback=${Boolean(res.fallback_used)}\\``,\n  ].join('\\n');\n  fullText = `${header}\\n\\n${String(res.content || '(empty response)').trim()}`;\n}\n\nconst MAX_CHUNK = 1900;\n\nfunction splitText(text, maxLen) {\n  if (text.length <= maxLen) return [text];\n  const chunks = [];\n  let remaining = text;\n  while (remaining.length > maxLen) {\n    const slice = remaining.slice(0, maxLen);\n    let cut = slice.lastIndexOf('\\n\\n');\n    if (cut < maxLen * 0.5) cut = slice.lastIndexOf('\\n');\n    if (cut < maxLen * 0.5) cut = slice.lastIndexOf(' ');\n    if (cut < maxLen * 0.5) cut = maxLen;\n    chunks.push(remaining.slice(0, cut).trim());\n    remaining = remaining.slice(cut).trim();\n  }\n  if (remaining.length > 0) chunks.push(remaining);\n  return chunks;\n}\n\nconst parts = splitText(fullText, MAX_CHUNK);\nconst total = parts.length;\n\nreturn parts.map((chunk, idx) => {\n  const prefix = total > 1 ? `(${idx + 1}/${total})\\n` : '';\n  return {\n    json: {\n      content: `${prefix}${chunk}`.slice(0, 2000),\n      chunk_index: idx + 1,\n      chunk_total: total,\n      ok: Boolean(res.ok),\n      lane,\n      provider: res.provider ?? null,\n      model: res.model ?? null,\n    },\n  };\n});"
+      }
+    },
+    {
+      "id": "hub-send-discord",
+      "name": "Send to Discord Webhook",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        420,
+        260
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "REPLACE_WITH_DISCORD_WEBHOOK_URL",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ content: $json.content }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      }
+    }
+  ],
+  "connections": {
+    "AI Hub Webhook": {
+      "main": [
+        [
+          {
+            "node": "Clean & Normalize Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Sample Hub Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample Hub Payload": {
+      "main": [
+        [
+          {
+            "node": "Clean & Normalize Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean & Normalize Input": {
+      "main": [
+        [
+          {
+            "node": "Call Core LLM Gateway",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Core LLM Gateway": {
+      "main": [
+        [
+          {
+            "node": "Format & Split for Discord",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format & Split for Discord": {
+      "main": [
+        [
+          {
+            "node": "Send to Discord Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveExecutionProgress": false,
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  },
+  "active": false,
+  "versionId": "00000000-0000-4000-8000-00000000c102",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

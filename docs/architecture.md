@@ -94,7 +94,25 @@ Internet
 
 ---
 
-## 6. 변경 이력
+## 6. AI 자동화 허브 (Phase 5 · Step C-1: 6-Provider / 4-Lane LLM Gateway)
+
+`node-main-arm`의 `n8n`(`3.6.2`) 위에서 무료 티어 API만을 조합해 C-1 알림 허브, C-2 원격 MCP, C-3 크롤러가 공용으로 사용하는 LLM 게이트웨이 계층을 구성한다. (템플릿: `workflows/n8n/`)
+
+* **수신 엔드포인트:** `POST https://n8n.j1hoon.store/webhook/ai-hub` (`[C1] AI Notification Hub`)
+  * `Header Auth` (`X-Webhook-Secret`) 인증 필수, `Respond Immediately` (`onReceived`) 모드로 즉시 `200 OK`를 반환하여 Cloudflare 100초 오리진 타임아웃을 회피한다.
+  * HTML 태그·스크립트·노이즈 제거 후 `[Core] LLM Gateway` 서브 워크플로를 호출하고, 결과를 Discord 2,000자 제한 이내로 안전 분할해 전송한다.
+* **6개 정식 무료 제공사 (중앙 `Config & Normalize` 토글 + n8n Credentials 전용):**
+  * Google Gemini (AI Studio Free Tier, 3.x 계열), Groq, Cerebras, Mistral (Experiment 무료 플랜), Cloudflare Workers AI, OpenRouter (`openrouter/free`). (종료된 Gemini 2.5 계열 및 GitHub Models 제외)
+* **4-Lane 라우팅 & 폴백 (`onError: continueErrorOutput`, 타임아웃 25~30초):**
+  * `FAST`: Groq (8B) → Cerebras → Cloudflare Workers AI → Gemini Flash-Lite → OpenRouter (`:free`)
+  * `LONG`: Gemini Flash → Gemini Flash-Lite → 6,000자 안전 트렁케이션 → Mistral → Groq (70B) → OpenRouter (`:free`)
+  * `SMART`: Gemini → Mistral → Cerebras → Groq (70B) → OpenRouter (`:free`)
+  * `EMBED`: Cloudflare Workers AI (`/v1/embeddings`, `@cf/baai/bge-m3`) → Gemini Embedding API (`gemini-embedding-001`)
+* **프라이버시 경계선:** 무료 티어(Gemini·Mistral Experiment·OpenRouter `:free`)는 입력 데이터가 모델 학습·개선에 활용될 수 있으므로 **공개·비민감 데이터 전용**으로 제한하며, Vaultwarden·시크릿·민감 로그 투입을 금지한다.
+
+---
+
+## 7. 변경 이력
 
 | 날짜 | Phase | 변경 내용 |
 |---|---|---|
@@ -102,3 +120,4 @@ Internet
 | 2026-12-12 | Phase 3 준비 | `j1hoon.store`(가비아 DNS) 도메인 매핑 확정(`n8n`/`vault` 공개 HTTPS, Coolify/Uptime Kuma Tailscale 비공개 전용) |
 | 2026-12-16 | Phase 5 사전(Step A) | `j1hoon.store` DNS를 Cloudflare 무료 플랜(Proxy `Full (strict)`, `WebSockets ON`, `Bot Fight Mode OFF`)으로 전환, `N8N_PROXY_HOPS=2`·`IP_HEADER=CF-Connecting-IP` 반영 |
 | 2026-12-16 | Phase 5 (Step B) | Beszel Hub(`100.113.162.108:8090`) 및 3노드 Beszel Agent(`100.x.x.x:45876`, Docker `:ro`) 아키텍처·백업(`data.db`) 추가 |
+| 2026-12-17 | Phase 5 (Step C-1) | Free Tier 6-Provider / 4-Lane `[Core] LLM Gateway` 및 `[C1] AI Notification Hub` (`/webhook/ai-hub`) 워크플로 템플릿·프라이버시 경계선 추가 |

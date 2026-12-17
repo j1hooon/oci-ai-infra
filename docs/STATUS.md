@@ -1,6 +1,6 @@
 # STATUS
-- Last updated: 2026-12-16
-- Current Phase: 5 진행 중 (Step A Cloudflare Proxy 완료 + Step B Beszel Hub·3노드 Agent 배포·Tailscale 전용 검증·`data.db`/`id_ed25519` 백업 완료)
+- Last updated: 2026-12-17
+- Current Phase: 5 진행 중 (Step A Cloudflare Proxy 완료 + Step B Beszel 완료 + Step C-1 6-Provider/4-Lane n8n LLM Gateway·AI Hub 템플릿 작성 완료, UI Import·Credential 연결 대기)
 
 ## Nodes
 | Node | Shape | OCPU | RAM | Disk(limit/used) | Public IP | Tailscale IP | 역할 |
@@ -72,3 +72,4 @@
 | 2026-12-16 | 4 | `docs/STATUS.md` | Phase 5 사전 보안 감사 및 하드닝 완료: `/data/coolify/source/.env`(`600 9999:root`)·`ops-amd1/.env`(`600`) 권한 강화, 3노드 `rpcbind`(111) 비활성화, 커널 패치(`7.0.0-1020-oracle`) 순차 재부팅 및 전 서비스·Uptime Kuma 11개 모니터 복구 확인 |
 | 2026-12-16 | 5 (Step A) | `stacks/main-arm/n8n/docker-compose.yml`, `stacks/main-arm/vaultwarden/docker-compose.yml`, `docs/architecture.md`, `docs/STATUS.md` | `j1hoon.store` Cloudflare Proxy(`Full (strict)`, ACME 예외·로그인 Rate limit) 전환 완료, `N8N_PROXY_HOPS=2`·`IP_HEADER=CF-Connecting-IP` 실반영 및 Kuma 11개 `UP` 검증 |
 | 2026-12-16 | 5 (Step B) | `stacks/ops-amd1/*`, `stacks/main-arm/beszel-agent/*`, `stacks/worker-amd2/*`, `scripts/backup_to_oci.sh`, `docs/architecture.md`, `docs/STATUS.md` | Step B 완료: Beszel Hub(`100.113.162.108:8090`)·3노드 Agent(`100.x.x.x:45876`, Docker `:ro`) 배포·`up` 메트릭 수집·공인 차단 및 `beszel/data.db`·`id_ed25519` 백업 검증 |
+| 2026-12-17 | 5 (Step C-1) | `workflows/n8n/core-llm-gateway.json`, `workflows/n8n/c1-ai-notification-hub.json`, `workflows/n8n/README.md`, `docs/architecture.md`, `docs/STATUS.md` | Step C-1 준비: `n8n 3.6.2` 호환 6-Provider/4-Lane `[Core] LLM Gateway` 및 `[C1] AI Notification Hub`(`/webhook/ai-hub`) Import 템플릿·Credential/테스트 가이드 작성 |
