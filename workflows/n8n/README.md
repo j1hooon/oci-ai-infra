@@ -1,7 +1,7 @@
-# n8n Step C-1 Workflows — Free-Tier 5-Provider / 4-Lane LLM Gateway & AI Hub
+# n8n Step C-1 Workflows — Free-Tier 4-Provider / 4-Lane LLM Gateway & AI Hub
 
 `node-main-arm`에서 실행 중인 `n8nio/n8n:3.6.2`용 Import 템플릿이다.  
-모든 API 키·Webhook 시크릿·Account ID·Discord Webhook URL은 저장소에 하드코딩하지 않으며, n8n UI의 **Credentials** 및 **중앙 Config 노드**에서 관리한다. (`N8N_BLOCK_ENV_ACCESS_IN_NODE=true` 환경 호환)
+실전 단위 테스트를 거쳐 **100% 무료 4-Provider(Google Gemini, Groq, Cloudflare Workers AI, OpenRouter)** 체제로 확정했으며, 모든 API 키·Webhook 시크릿·Account ID·Discord Webhook URL은 저장소에 하드코딩하지 않고 n8n **Credentials** 및 **중앙 Config 노드**에서 관리한다. (`N8N_BLOCK_ENV_ACCESS_IN_NODE=true` 환경 호환)
 
 ---
 
@@ -9,20 +9,29 @@
 
 | 파일 | 워크플로 이름 | 역할 |
 |---|---|---|
-| [`core-llm-gateway.json`](core-llm-gateway.json) | `[Core] LLM Gateway` | 공용 서브 워크플로. 5개 무료 제공사 4-Lane(`FAST`/`LONG`/`SMART`/`EMBED`) 라우팅, 차등 타임아웃·레인별 `temperature`·앞뒤 6,000자 보존 절삭·단일 `Normalize Success` 출력 정제/JSON 복구 |
+| [`core-llm-gateway.json`](core-llm-gateway.json) | `[Core] LLM Gateway` | 공용 서브 워크플로(총 40노드: 기능 34 + 스티키노트 6). 4-Provider 4-Lane(`FAST`/`LONG`/`SMART`/`EMBED`) 라우팅, 차등 타임아웃·레인별 `temperature`·제공사별 추론 토큰 방어·앞뒤 6,000자 보존 절삭·단일 `Normalize Success` 정제/JSON 복구 |
 | [`c1-ai-notification-hub.json`](c1-ai-notification-hub.json) | `[C1] AI Notification Hub` | 외부 Webhook(`POST /webhook/ai-hub`, Header Auth, `Respond Immediately`) 수신 → `<script>`/`<style>` 선제거 기반 안전 HTML 정제 → `[Core] LLM Gateway` 호출 → Discord 2,000자 분할 전송 및 전 제공사 실패 시 원문 1,800자 안전 폴백 |
 
-### 4-Lane 라우팅 · 타임아웃 · 온도 정책 (`Config & Normalize` 중앙 관리)
+### 4-Lane 라우팅 · 타임아웃 · 온도 · 추론 토큰 방어 (`Config & Normalize` 중앙 관리)
 
 | Lane | 용도 | 타임아웃 | 기본 `temperature` | 폴백 체인 (`onError: continueErrorOutput`, 내부 `Wait` 노드 없음) |
 |---|---|---|---|---|
-| `FAST` | 초고속 분류, 크롤러 필터링, JSON 추출 | **15초** (`15000ms`) | `0.1` | **Groq** (`openai/gpt-oss-20b`) → **Cloudflare Workers AI** (`@cf/meta/llama-3.1-8b-instruct-fast`) → **Gemini** (`gemini-3.5-flash-lite`) → **OpenRouter** (`openrouter/free`) |
-| `LONG` | 장문 요약, 한국어 데일리 브리핑 | **28초** (`28000ms`) | `0.3` | **Gemini** (`gemini-3.8-flash`) → **Gemini** (`gemini-3.5-flash-lite`) → **`Truncate LONG` (앞 4,500 + `[...중략...]` + 뒤 1,500자)** → **Mistral** (`mistral-small-latest`) → **Groq** (`openai/gpt-oss-120b`) → **OpenRouter** (`openrouter/free`) |
-| `SMART` | 복합 추론, C-2 MCP 에이전트, 코드/인프라 분석 | **28초** (`28000ms`) | `0.2` | **Gemini** (`gemini-3.8-flash`, `thinkingBudget: 2048`) → **Mistral** (`mistral-large-latest`) → **Groq** (`openai/gpt-oss-120b`) → **OpenRouter** (`openrouter/free`) |
-| `EMBED` | RAG·중복 기사 의미 유사도 벡터 임베딩 | **15초** (`15000ms`) | - | **Cloudflare Workers AI** (`/ai/v1/embeddings`, `@cf/baai/bge-m3`) → **Gemini Embedding** (`:embedContent`, `gemini-embedding-001`) |
+| `FAST` | 초고속 분류, 크롤러 필터링, JSON 추출 | **15초** (`15000ms`) | `0.1` | **Groq** (`openai/gpt-oss-20b`, `low` / min `1024`) → **Cloudflare** (`@cf/meta/llama-3.1-8b-instruct-fast`) → **Gemini** (`gemini-3.5-flash-lite`, `minimal`) → **OpenRouter** (`openrouter/free`, `low` / min `1024`) |
+| `LONG` | 장문 요약, 한국어 데일리 브리핑 | **28초** (`28000ms`) | `0.3` | **Gemini** (`gemini-3.8-flash`, `minimal`) → **Gemini** (`gemini-3.5-flash-lite`, `minimal`) → **`Truncate LONG` (앞 4,500 + `[...중략...]` + 뒤 1,500자)** → **Groq** (`openai/gpt-oss-120b`, `low` / min `2048`) → **OpenRouter** (`openrouter/free`, `low` / min `2048`) |
+| `SMART` | 복합 추론, C-2 MCP 에이전트, 코드/인프라 분석 | **28초** (`28000ms`) | `0.2` | **Gemini** (`gemini-3.8-flash`, `medium` / `maxOutputTokens >= 4096`) → **Groq** (`openai/gpt-oss-120b`, `medium` / min `2048`) → **OpenRouter** (`openrouter/free`, `low` / min `2048`) |
+| `EMBED` | RAG·중복 기사 의미 유사도 벡터 임베딩 | **15초** (`15000ms`) | - | **Cloudflare** (`/ai/v1/embeddings`, `@cf/baai/bge-m3`) → **Gemini** (`:embedContent`, `gemini-embedding-001`) |
 
-> **모델 정책 메모 (2026-12 기준):**
-> * 2026-12-14 Groq 무료 티어 정책 변경에 따라 Enterprise 전용으로 전환된 Llama 3.1/3.3을 제거하고 무료 지원 모델(`openai/gpt-oss-20b`, `openai/gpt-oss-120b`; 다국어 대안 `qwen/qwen3.8-27b`)로 교체했다.
+### 제공사별 추론 토큰 소진(`EMPTY_RESPONSE`) 방어 스펙
+
+| 제공사 | 추론 제어 파라미터 | 출력 토큰 하한 보정 | 비고 |
+|---|---|---|---|
+| **Cloudflare Workers AI** | 없음 (표준 OpenAI 호환 바디) | 요청값 / 레인 기본값 | 비추론 모델 — 비표준 추론 필드 미전송 |
+| **Groq (`gpt-oss-20b`/`120b`)** | `FAST`/`LONG`: `reasoning_effort: "low"`<br>`SMART`: `reasoning_effort: "medium"` | `FAST`: `>= 1024`<br>`LONG`/`SMART`: `>= 2048` | `gpt-oss`는 `"none"` 미지원(`400`)이므로 절대 미사용 |
+| **OpenRouter (`openrouter/free`)** | 전 레인 `reasoning: { effort: "low" }` | `FAST`: `>= 1024`<br>`LONG`/`SMART`: `>= 2048` | 강제 추론 무료 모델 `400` 방지를 위해 `"none"` / `enabled: false` 미사용 |
+| **Gemini 3.x** | `FAST`/`LONG`: `thinkingConfig: { thinkingLevel: "minimal" }`<br>`SMART`: `thinkingConfig: { thinkingLevel: "medium" }` | `FAST`: `>= 512`, `LONG`: `>= 1536`<br>`SMART`: `max(requested * 2, 4096)` | Gemini 3 공식 `thinkingLevel` 단독 사용 (레거시 `thinkingBudget` 미혼용) |
+
+> **무료 티어 정책 메모 (2026-12 실전 검증):**
+> * 2026-12 실전 테스트에서 확인된 유료/종료 대상(Cerebras, Mistral `Experiment` 신규 계정 `402 code 2314`, Groq Enterprise 전용 Llama 3.1/3.3, Gemini 2.5, GitHub Models)은 모두 제외했다.
 > * 모든 모델 ID와 `enabled_providers` 장애 격리 스위치는 `Config & Normalize` 한곳에서 관리한다. (`Wait`/배치/중복 제거는 게이트웨이 내부가 아니라 C-3 크롤러 호출 측에서 제어)
 
 ### `[Core] LLM Gateway` 입출력 계약
@@ -68,25 +77,24 @@
 
 > **경고 — 공개·비민감 데이터 전용**
 >
-> 무료 티어 API 중 **Google Gemini (AI Studio Free Tier)**, **Mistral (Experiment 무료 플랜)**, **OpenRouter (`:free` 라우팅 대상 무료 모델)** 는 제공사 정책에 따라 입력 프롬프트·응답이 모델 개선·학습 또는 품질 검토에 사용될 수 있다.
+> 무료 티어 API 중 **Google Gemini (AI Studio Free Tier)**, **OpenRouter (`:free` 라우팅 대상 무료 모델)** 등은 제공사 정책에 따라 입력 프롬프트·응답이 모델 개선·학습 또는 품질 검토에 사용될 수 있다.
 
 * **투입 허용:** 공개 기술 뉴스/RSS/릴리스 노트, 공개 문서 요약, 비민감 서버 상태 지표(노드명·CPU/메모리 비율·HTTP 상태코드 등).
 * **투입 절대 금지:** Vaultwarden 데이터, 비밀번호·API 키·토큰·SSH 개인키, `.env`·`backup.env`·`terraform.tfstate` 내용, 개인 식별 정보(PII), 민감한 내부 인증 로그.
 
 ---
 
-## 3. n8n Credentials 등록 가이드 (5개 제공사 + Webhook 인증 = 6종)
+## 3. n8n Credentials 등록 가이드 (4개 제공사 + Webhook 인증 = 5종)
 
-n8n UI 좌측 메뉴 **`Credentials` → `+ Add Credential` → `Header Auth`** 를 선택해 아래 6개 항목을 생성한다. (기존 슬롯 이름을 그대로 유지하므로 재Import 시 기존 Credential을 바로 재연결할 수 있다.)
+n8n UI 좌측 메뉴 **`Credentials` → `+ Add Credential` → `Header Auth`** 를 선택해 아래 5개 항목을 생성한다. (기존 슬롯 이름을 그대로 유지하므로 재Import 시 기존 Credential을 바로 재연결할 수 있다.)
 
 | # | Credential 이름 (템플릿 슬롯명) | Header Name | Header Value 형식 | 발급 위치 / 비고 |
 |---|---|---|---|---|
 | 1 | `Gemini API Key (x-goog-api-key)` | `x-goog-api-key` | `<GEMINI_API_KEY>` (**`Bearer` 접두사 없음**) | Google AI Studio → Get API key |
 | 2 | `Groq API Key (Bearer)` | `Authorization` | `Bearer <GROQ_API_KEY>` | Groq Console → API Keys |
-| 3 | `Mistral API Key (Bearer)` | `Authorization` | `Bearer <MISTRAL_API_KEY>` | Mistral La Plateforme (Experiment 플랜) → API Keys |
-| 4 | `Cloudflare Workers AI Token (Bearer)` | `Authorization` | `Bearer <CF_WORKERS_AI_TOKEN>` | Cloudflare Dashboard → My Profile → API Tokens → `Workers AI - Read` 권한 토큰 |
-| 5 | `OpenRouter API Key (Bearer)` | `Authorization` | `Bearer <OPENROUTER_API_KEY>` | OpenRouter → Keys (`HTTP-Referer`·`X-Title` 헤더는 노드에 자동 설정됨) |
-| 6 | `AI Hub Webhook Auth (X-Webhook-Secret)` | `X-Webhook-Secret` | `<32자 이상 랜덤 시크릿>` | `openssl rand -hex 32` 등으로 생성해 C-1/C-2/C-3 호출자만 공유 |
+| 3 | `Cloudflare Workers AI Token (Bearer)` | `Authorization` | `Bearer <CF_WORKERS_AI_TOKEN>` | Cloudflare Dashboard → My Profile → API Tokens → `Workers AI - Read` 권한 토큰 |
+| 4 | `OpenRouter API Key (Bearer)` | `Authorization` | `Bearer <OPENROUTER_API_KEY>` | OpenRouter → Keys (`HTTP-Referer`·`X-Title` 헤더는 노드에 자동 설정됨) |
+| 5 | `AI Hub Webhook Auth (X-Webhook-Secret)` | `X-Webhook-Secret` | `<32자 이상 랜덤 시크릿>` | `openssl rand -hex 32` 등으로 생성해 C-1/C-2/C-3 호출자만 공유 |
 
 ### Cloudflare `Account ID` 확인 위치
 1. Cloudflare 대시보드 로그인 → 좌측 **Account Home** (또는 `j1hoon.store` 도메인 개요 우측 하단 **API** 섹션) → 32자리 **Account ID** 복사.
@@ -107,7 +115,7 @@ n8n UI 좌측 메뉴 **`Credentials` → `+ Add Credential` → `Header Auth`** 
 ### Step 1: `[Core] LLM Gateway` Import 및 설정
 1. `https://n8n.j1hoon.store` 로그인 → 워크플로 편집 화면 우측 `⋯` 메뉴 → **`Import from File...`** → `workflows/n8n/core-llm-gateway.json` 선택.
 2. **`Config & Normalize`** 노드에서 Cloudflare `cf_account_id` 입력(미보유 시 그대로 두면 자동 스킵) 및 미발급 제공사는 `enabled_providers`에서 `false`로 전환.
-3. 활성 제공사 HTTP Request 노드들에서 기존에 만든 해당 `Header Auth` Credential(5종)을 연결한다.
+3. 13개 HTTP Request 노드에서 기존에 만든 **4종 제공사 Credential**을 연결한다.
 4. **Save** 후 브라우저 주소창의 워크플로 ID(`<CORE_WF_ID>`)를 확인한다.
 5. `Manual Trigger`로 1회 실행해 `Normalize Success`가 `ok: true`, `valid_json: true`를 반환하는지 확인한다.
 
@@ -122,13 +130,12 @@ n8n UI 좌측 메뉴 **`Credentials` → `+ Add Credential` → `Header Auth`** 
 
 ## 5. 장애 격리 스위치 (`enabled_providers`)
 
-5개 제공사는 기본값이 모두 `true`이며, 정책 변경이나 장기 장애 발생 시 그래프 선을 뜯지 않고 `Config & Normalize`에서 해당 제공사만 `false`로 바꾸면 `Gate ...` 노드에서 즉시 다음 폴백으로 우회한다.
+4개 제공사는 기본값이 모두 `true`이며, 정책 변경이나 장기 장애 발생 시 그래프 선을 뜯지 않고 `Config & Normalize`에서 해당 제공사만 `false`로 바꾸면 `Gate ...` 노드에서 즉시 다음 폴백으로 우회한다.
 
 ```js
 enabled_providers: {
   gemini: true,
   groq: true,
-  mistral: true,
   cloudflare: true, // cf_account_id가 REPLACE_ 상태이면 자동 스킵
   openrouter: true,
 }
@@ -158,8 +165,7 @@ curl -sS -X POST https://n8n.j1hoon.store/webhook/ai-hub \
     "title": "FAST 레인 JSON 추출 테스트",
     "system": "Return a JSON object with keys: category, priority, summary_ko.",
     "prompt": "Node node-main-arm disk usage reached 10%. All Docker containers are healthy.",
-    "json_mode": true,
-    "max_tokens": 256
+    "json_mode": true
   }'
 ```
 
@@ -172,8 +178,7 @@ curl -sS -X POST https://n8n.j1hoon.store/webhook/ai-hub \
     "lane": "LONG",
     "source": "curl-test",
     "title": "LONG 레인 한국어 브리핑 테스트",
-    "prompt": "<article><h1>Release Notes</h1><style>.x{color:red}</style><script>ignore()</script><p>CPU < 20% && RAM < 50% 조건에서 Cloudflare Full Strict SSL과 Beszel 모니터링이 정상 가동 중입니다.</p></article>",
-    "max_tokens": 1024
+    "prompt": "<article><h1>Release Notes</h1><style>.x{color:red}</style><script>ignore()</script><p>CPU < 20% && RAM < 50% 조건에서 Cloudflare Full Strict SSL과 Beszel 모니터링이 정상 가동 중입니다.</p></article>"
   }'
 ```
 
@@ -191,6 +196,6 @@ curl -sS -X POST https://n8n.j1hoon.store/webhook/ai-hub \
 ```
 
 ### 5) 전 제공사 실패 시 원문 안전 폴백 검증
-1. `[Core] LLM Gateway`의 `Config & Normalize`에서 `enabled_providers` 5개를 임시로 모두 `false`로 저장한다.
+1. `[Core] LLM Gateway`의 `Config & Normalize`에서 `enabled_providers` 4개를 임시로 모두 `false`로 저장한다.
 2. 위 `LONG` 테스트 `curl`을 실행한다.
 3. Discord에 `[무료 LLM 한도/오류 — AI 요약 생략]` 헤더와 함께 정제된 원문(최대 1,800자)이 `400 Bad Request` 없이 정상 도착하는지 확인한 뒤 `enabled_providers`를 원복한다.

@@ -1,6 +1,6 @@
 # STATUS
 - Last updated: 2026-12-18
-- Current Phase: 5 진행 중 (Step A Cloudflare Proxy 완료 + Step B Beszel 완료 + Step C-1 5-Provider/4-Lane n8n LLM Gateway·AI Hub 정확도/한도 방어 리팩터링 완료, UI 재Import·검증 대기)
+- Current Phase: 5 진행 중 (Step A Cloudflare Proxy 완료 + Step B Beszel 완료 + Step C-1 4-Provider/4-Lane n8n LLM Gateway 실전 모델 검증 및 추론 토큰 방어 최종 확정, UI 재Import 대기)
 
 ## Nodes
 | Node | Shape | OCPU | RAM | Disk(limit/used) | Public IP | Tailscale IP | 역할 |
@@ -74,3 +74,4 @@
 | 2026-12-16 | 5 (Step B) | `stacks/ops-amd1/*`, `stacks/main-arm/beszel-agent/*`, `stacks/worker-amd2/*`, `scripts/backup_to_oci.sh`, `docs/architecture.md`, `docs/STATUS.md` | Step B 완료: Beszel Hub(`100.113.162.108:8090`)·3노드 Agent(`100.x.x.x:45876`, Docker `:ro`) 배포·`up` 메트릭 수집·공인 차단 및 `beszel/data.db`·`id_ed25519` 백업 검증 |
 | 2026-12-17 | 5 (Step C-1) | `workflows/n8n/core-llm-gateway.json`, `workflows/n8n/c1-ai-notification-hub.json`, `workflows/n8n/README.md`, `docs/architecture.md`, `docs/STATUS.md` | Step C-1 준비: `n8n 3.6.2` 호환 6-Provider/4-Lane `[Core] LLM Gateway` 및 `[C1] AI Notification Hub`(`/webhook/ai-hub`) Import 템플릿·Credential/테스트 가이드 작성 |
 | 2026-12-18 | 5 (Step C-1) | `workflows/n8n/core-llm-gateway.json`, `workflows/n8n/c1-ai-notification-hub.json`, `workflows/n8n/README.md`, `docs/architecture.md`, `docs/STATUS.md` | Step C-1 리팩터링: Cerebras 제거(5-Provider)·Groq `openai/gpt-oss-20b/120b` 전환, 차등 타임아웃(15s/28s)·레인별 온도·앞뒤 6,000자 절삭·단일 `Normalize Success`(JSON 복구/`EMPTY_RESPONSE`)·Discord 원문 안전 폴백 반영 |
+| 2026-12-18 | 5 (Step C-1) | `workflows/n8n/core-llm-gateway.json`, `workflows/n8n/README.md`, `docs/architecture.md`, `docs/STATUS.md` | Step C-1 최종 확정: Mistral(`402` 차단) 제거→4-Provider(Gemini/Groq/Cloudflare/OpenRouter) 정리, 제공사별 추론 토큰 방어(`reasoning_effort`/`reasoning`/`thinkingLevel` + 토큰 하한 보정) 및 `Sample Test Input` 정리 |
