@@ -105,7 +105,7 @@ Internet
   * Google Gemini (AI Studio Free Tier, 3.x 계열), Groq (`openai/gpt-oss-20b` / `openai/gpt-oss-120b`), Cloudflare Workers AI (`cf_account_id` 미설정 시 자동 스킵), OpenRouter (`openrouter/free`). (신규 계정 `402` 차단된 Mistral 및 Cerebras 제외)
 * **4-Lane 라우팅 · 차등 타임아웃 · 추론 토큰 소진 방어 (`onError: continueErrorOutput`, 내부 `Wait` 노드 금지):**
   * `FAST` (15초, `temp=0.1`): Groq (`openai/gpt-oss-20b`, `low` / min `1024`) → Cloudflare Workers AI → Gemini (`gemini-3.5-flash-lite`, `thinkingLevel: minimal`) → OpenRouter (`:free`, `low` / min `1024`)
-  * `LONG` (28초, `temp=0.3`): Gemini (`gemini-3.8-flash`, `minimal`) → Gemini (`gemini-3.5-flash-lite`, `minimal`) → `Truncate LONG` (앞 4,500 + `[...중략...]` + 뒤 1,500자) → Groq (`openai/gpt-oss-120b`, `low` / min `2048`) → OpenRouter (`:free`, `low` / min `2048`)
+  * `LONG` (28초, `temp=0.3`): Gemini (`gemini-3.8-flash`, `low` / min `2048`) → Gemini (`gemini-3.5-flash-lite`, `minimal`) → `Truncate LONG` (앞 4,500 + `[...중략...]` + 뒤 1,500자) → Groq (`openai/gpt-oss-120b`, `low` / min `2048`) → OpenRouter (`:free`, `low` / min `2048`)
   * `SMART` (28초, `temp=0.2`): Gemini (`gemini-3.8-flash`, `thinkingLevel: medium` / `maxOutputTokens >= 4096`) → Groq (`openai/gpt-oss-120b`, `medium` / min `2048`) → OpenRouter (`:free`, `low` / min `2048`)
   * `EMBED` (15초): Cloudflare Workers AI (`/v1/embeddings`, `@cf/baai/bge-m3`) → Gemini Embedding API (`gemini-embedding-001`)
   * 단일 `Normalize Success` 노드에서 빈 응답(`EMPTY_RESPONSE`) 차단 및 `json_mode` 시 재호출 없는 마크다운/JSON 정제·파싱(`parsed_json`, `valid_json`, 원문 `content` 보존) 수행.

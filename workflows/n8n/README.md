@@ -17,7 +17,7 @@
 | Lane | 용도 | 타임아웃 | 기본 `temperature` | 폴백 체인 (`onError: continueErrorOutput`, 내부 `Wait` 노드 없음) |
 |---|---|---|---|---|
 | `FAST` | 초고속 분류, 크롤러 필터링, JSON 추출 | **15초** (`15000ms`) | `0.1` | **Groq** (`openai/gpt-oss-20b`, `low` / min `1024`) → **Cloudflare** (`@cf/meta/llama-3.1-8b-instruct-fast`) → **Gemini** (`gemini-3.5-flash-lite`, `minimal`) → **OpenRouter** (`openrouter/free`, `low` / min `1024`) |
-| `LONG` | 장문 요약, 한국어 데일리 브리핑 | **28초** (`28000ms`) | `0.3` | **Gemini** (`gemini-3.8-flash`, `minimal`) → **Gemini** (`gemini-3.5-flash-lite`, `minimal`) → **`Truncate LONG` (앞 4,500 + `[...중략...]` + 뒤 1,500자)** → **Groq** (`openai/gpt-oss-120b`, `low` / min `2048`) → **OpenRouter** (`openrouter/free`, `low` / min `2048`) |
+| `LONG` | 장문 요약, 한국어 데일리 브리핑 | **28초** (`28000ms`) | `0.3` | **Gemini** (`gemini-3.8-flash`, `low` / min `2048`) → **Gemini** (`gemini-3.5-flash-lite`, `minimal`) → **`Truncate LONG` (앞 4,500 + `[...중략...]` + 뒤 1,500자)** → **Groq** (`openai/gpt-oss-120b`, `low` / min `2048`) → **OpenRouter** (`openrouter/free`, `low` / min `2048`) |
 | `SMART` | 복합 추론, C-2 MCP 에이전트, 코드/인프라 분석 | **28초** (`28000ms`) | `0.2` | **Gemini** (`gemini-3.8-flash`, `medium` / `maxOutputTokens >= 4096`) → **Groq** (`openai/gpt-oss-120b`, `medium` / min `2048`) → **OpenRouter** (`openrouter/free`, `low` / min `2048`) |
 | `EMBED` | RAG·중복 기사 의미 유사도 벡터 임베딩 | **15초** (`15000ms`) | - | **Cloudflare** (`/ai/v1/embeddings`, `@cf/baai/bge-m3`) → **Gemini** (`:embedContent`, `gemini-embedding-001`) |
 
@@ -28,7 +28,7 @@
 | **Cloudflare Workers AI** | 없음 (표준 OpenAI 호환 바디) | 요청값 / 레인 기본값 | 비추론 모델 — 비표준 추론 필드 미전송 |
 | **Groq (`gpt-oss-20b`/`120b`)** | `FAST`/`LONG`: `reasoning_effort: "low"`<br>`SMART`: `reasoning_effort: "medium"` | `FAST`: `>= 1024`<br>`LONG`/`SMART`: `>= 2048` | `gpt-oss`는 `"none"` 미지원(`400`)이므로 절대 미사용 |
 | **OpenRouter (`openrouter/free`)** | 전 레인 `reasoning: { effort: "low" }` | `FAST`: `>= 1024`<br>`LONG`/`SMART`: `>= 2048` | 강제 추론 무료 모델 `400` 방지를 위해 `"none"` / `enabled: false` 미사용 |
-| **Gemini 3.x** | `FAST`/`LONG`: `thinkingConfig: { thinkingLevel: "minimal" }`<br>`SMART`: `thinkingConfig: { thinkingLevel: "medium" }` | `FAST`: `>= 512`, `LONG`: `>= 1536`<br>`SMART`: `max(requested * 2, 4096)` | Gemini 3 공식 `thinkingLevel` 단독 사용 (레거시 `thinkingBudget` 미혼용) |
+| **Gemini 3.x** | `3.5-flash-lite` (`FAST`/`LONG`): `thinkingLevel: "minimal"`<br>`3.8-flash` (`LONG`): `thinkingLevel: "low"`<br>`3.8-flash` (`SMART`): `thinkingLevel: "medium"` | `FAST`: `>= 512`, `LONG Lite`: `>= 1536`<br>`LONG Flash`: `>= 2048`<br>`SMART`: `max(requested * 2, 4096)` | `gemini-3.8-flash`는 `"minimal"` 미지원(`400`)이므로 `"low"` 적용 (레거시 `thinkingBudget` 미혼용) |
 
 > **무료 티어 정책 메모 (2026-12 실전 검증):**
 > * 2026-12 실전 테스트에서 확인된 유료/종료 대상(Cerebras, Mistral `Experiment` 신규 계정 `402 code 2314`, Groq Enterprise 전용 Llama 3.1/3.3, Gemini 2.5, GitHub Models)은 모두 제외했다.
