@@ -2,13 +2,109 @@
   "name": "[Core] LLM Gateway",
   "nodes": [
     {
+      "id": "note-entry",
+      "name": "Note: Entry & Config",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -920,
+        -40
+      ],
+      "parameters": {
+        "content": "## Entry, Config & Lane Router\n- Single source of truth: `Config & Normalize`\n- 5 Free-Tier Providers (`enabled_providers` switches)\n- Default temperatures: FAST `0.1` / SMART `0.2` / LONG `0.3`\n- No `Wait` nodes inside gateway (handled by callers like C-3)",
+        "height": 620,
+        "width": 980,
+        "color": 7
+      }
+    },
+    {
+      "id": "note-fast",
+      "name": "Note: FAST Lane",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        120,
+        -540
+      ],
+      "parameters": {
+        "content": "## FAST Lane — Timeout 15s | Default Temp 0.1\nGroq (`openai/gpt-oss-20b`) -> Cloudflare (`@cf/meta/llama-3.1-8b-instruct-fast`) -> Gemini (`gemini-3.5-flash-lite`) -> OpenRouter (`openrouter/free`)",
+        "height": 340,
+        "width": 1980,
+        "color": 4
+      }
+    },
+    {
+      "id": "note-long",
+      "name": "Note: LONG Lane",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        120,
+        -100
+      ],
+      "parameters": {
+        "content": "## LONG Lane — Timeout 28s | Default Temp 0.3\nGemini (`gemini-3.8-flash`) -> Gemini (`gemini-3.5-flash-lite`) -> `Truncate LONG` (head 4,500 + tail 1,500) -> Mistral (`mistral-small-latest`) -> Groq (`openai/gpt-oss-120b`) -> OpenRouter (`openrouter/free`)",
+        "height": 340,
+        "width": 2720,
+        "color": 5
+      }
+    },
+    {
+      "id": "note-smart",
+      "name": "Note: SMART Lane",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        120,
+        340
+      ],
+      "parameters": {
+        "content": "## SMART Lane — Timeout 28s | Default Temp 0.2\nGemini (`gemini-3.8-flash` + thinkingBudget 2048) -> Mistral (`mistral-large-latest`) -> Groq (`openai/gpt-oss-120b`) -> OpenRouter (`openrouter/free`)",
+        "height": 340,
+        "width": 1980,
+        "color": 6
+      }
+    },
+    {
+      "id": "note-embed",
+      "name": "Note: EMBED Lane",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        120,
+        780
+      ],
+      "parameters": {
+        "content": "## EMBED Lane — Timeout 15s\nCloudflare (`@cf/baai/bge-m3`) -> Gemini (`gemini-embedding-001`)",
+        "height": 320,
+        "width": 1040,
+        "color": 2
+      }
+    },
+    {
+      "id": "note-output",
+      "name": "Note: Output Normalization",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2920,
+        -20
+      ],
+      "parameters": {
+        "content": "## Unified Output Contract\n- `Normalize Success`: empty-check (`EMPTY_RESPONSE`), JSON fence/prose cleanup & parse without wasteful retries\n- `Normalize Failure`: clean `ok: false` + attempts trace",
+        "height": 620,
+        "width": 400,
+        "color": 1
+      }
+    },
+    {
       "id": "gw-exec-trigger",
       "name": "Execute Workflow Trigger",
       "type": "n8n-nodes-base.executeWorkflowTrigger",
       "typeVersion": 1.1,
       "position": [
         -640,
-        200
+        140
       ],
       "parameters": {
         "inputSource": "passthrough"
@@ -21,7 +117,7 @@
       "typeVersion": 1,
       "position": [
         -860,
-        420
+        380
       ],
       "parameters": {}
     },
@@ -32,11 +128,11 @@
       "typeVersion": 2,
       "position": [
         -640,
-        420
+        380
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// Unit test payload for Manual Trigger.\n// Change lane to \"FAST\", \"LONG\", \"SMART\", or \"EMBED\" to test each lane.\nreturn [\n  {\n    json: {\n      lane: 'FAST',\n      system: 'Reply in Korean in 2 concise sentences.',\n      prompt: 'OCI 오사카 Always Free 3노드 구성의 핵심 장점을 요약해 주세요.',\n      json_mode: false,\n      max_tokens: 256,\n    },\n  },\n];"
+        "jsCode": "// Unit test payload for Manual Trigger.\n// Change lane to \"FAST\", \"LONG\", \"SMART\", or \"EMBED\" to test each lane.\nreturn [\n  {\n    json: {\n      lane: 'FAST',\n      system: 'Return a JSON object with keys: status, summary_ko.',\n      prompt: 'OCI 오사카 Always Free 3노드(node-main-arm, node-ops-amd1, node-worker-amd2)가 정상 운영 중입니다.',\n      json_mode: true,\n      max_tokens: 256,\n    },\n  },\n];"
       }
     },
     {
@@ -46,11 +142,11 @@
       "typeVersion": 2,
       "position": [
         -380,
-        300
+        260
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// =============================================================================\n// [Core] LLM Gateway — Central Configuration & Request Normalizer\n// =============================================================================\n// Toggle each provider on/off as you add its API key in n8n Credentials.\n// Disabled providers (false) are skipped immediately to the next fallback.\n// NOTE: N8N_BLOCK_ENV_ACCESS_IN_NODE=true is active; never store API keys here.\n//       Only non-secret endpoints, model IDs, and Cloudflare Account ID belong here.\n// =============================================================================\n\nconst CONFIG = {\n  enabled_providers: {\n    gemini: true,\n    groq: true,\n    cerebras: true,\n    mistral: true,\n    cloudflare: false, // Set to true after setting cf_account_id below & Cloudflare credential\n    openrouter: true,\n  },\n\n  // Non-secret Cloudflare Account ID (Cloudflare Dashboard -> Account Home -> Account ID)\n  cf_account_id: 'REPLACE_WITH_CLOUDFLARE_ACCOUNT_ID',\n\n  endpoints: {\n    gemini_base: 'https://generativelanguage.googleapis.com/v1beta/models',\n    groq: 'https://api.groq.com/openai/v1/chat/completions',\n    cerebras: 'https://api.cerebras.ai/v1/chat/completions',\n    mistral: 'https://api.mistral.ai/v1/chat/completions',\n    openrouter: 'https://openrouter.ai/api/v1/chat/completions',\n  },\n\n  // 2026 Free-Tier Model IDs (centralized for 1-place updates; no discontinued 2.5/GitHub Models)\n  models: {\n    // Google Gemini (AI Studio Free Tier)\n    gemini_flash: 'gemini-3.8-flash',\n    gemini_flash_lite: 'gemini-3.5-flash-lite',\n    gemini_smart: 'gemini-3.8-flash',\n    gemini_embed: 'gemini-embedding-001',\n\n    // Groq (OpenAI-compatible)\n    groq_fast: 'llama-3.1-8b-instant',\n    groq_smart: 'llama-3.3-70b-versatile',\n\n    // Cerebras (OpenAI-compatible)\n    cerebras_fast: 'qwen-3.8-27b',\n    cerebras_smart: 'gpt-oss-120b',\n\n    // Mistral Experiment Free Plan (OpenAI-compatible)\n    mistral_long: 'mistral-small-latest',\n    mistral_smart: 'mistral-large-latest',\n\n    // Cloudflare Workers AI\n    cloudflare_fast: '@cf/meta/llama-3.1-8b-instruct-fast',\n    cloudflare_embed: '@cf/baai/bge-m3',\n\n    // OpenRouter dynamic free-tier meta-router\n    openrouter_free: 'openrouter/free',\n  },\n\n  openrouter_headers: {\n    referer: 'https://n8n.j1hoon.store',\n    title: 'oci-osaka-n8n-gateway',\n  },\n\n  long_truncation_chars: 6000,\n};\n\n// -----------------------------------------------------------------------------\n// Normalize incoming request\n// -----------------------------------------------------------------------------\nconst raw = $input.first()?.json ?? {};\nconst validLanes = ['FAST', 'LONG', 'SMART', 'EMBED'];\nconst requestedLane = String(raw.lane || 'LONG').trim().toUpperCase();\nconst lane = validLanes.includes(requestedLane) ? requestedLane : 'LONG';\n\nconst system = typeof raw.system === 'string' ? raw.system.trim() : '';\nconst prompt = typeof raw.prompt === 'string' ? raw.prompt.trim() : String(raw.prompt ?? '').trim();\nconst json_mode = Boolean(raw.json_mode);\n\nconst defaultMaxTokens = {\n  FAST: 512,\n  LONG: 1536,\n  SMART: 2048,\n  EMBED: 0,\n};\nconst parsedMax = Number(raw.max_tokens);\nconst max_tokens =\n  Number.isFinite(parsedMax) && parsedMax > 0\n    ? Math.min(Math.floor(parsedMax), 8192)\n    : defaultMaxTokens[lane];\n\nif (!prompt) {\n  throw new Error('Core LLM Gateway requires a non-empty \"prompt\" string.');\n}\n\n// Effective provider switches (auto-skip Cloudflare if account_id placeholder is untouched)\nconst cfReady =\n  Boolean(CONFIG.enabled_providers.cloudflare) &&\n  typeof CONFIG.cf_account_id === 'string' &&\n  CONFIG.cf_account_id.trim().length > 0 &&\n  !CONFIG.cf_account_id.startsWith('REPLACE_');\n\nconst effective_enabled = {\n  gemini: Boolean(CONFIG.enabled_providers.gemini),\n  groq: Boolean(CONFIG.enabled_providers.groq),\n  cerebras: Boolean(CONFIG.enabled_providers.cerebras),\n  mistral: Boolean(CONFIG.enabled_providers.mistral),\n  cloudflare: cfReady,\n  openrouter: Boolean(CONFIG.enabled_providers.openrouter),\n};\n\nconst cfBase = `https://api.cloudflare.com/client/v4/accounts/${CONFIG.cf_account_id}/ai/v1`;\nconst endpoints = {\n  ...CONFIG.endpoints,\n  cloudflare_chat: `${cfBase}/chat/completions`,\n  cloudflare_embed: `${cfBase}/embeddings`,\n  gemini_flash: `${CONFIG.endpoints.gemini_base}/${CONFIG.models.gemini_flash}:generateContent`,\n  gemini_flash_lite: `${CONFIG.endpoints.gemini_base}/${CONFIG.models.gemini_flash_lite}:generateContent`,\n  gemini_smart: `${CONFIG.endpoints.gemini_base}/${CONFIG.models.gemini_smart}:generateContent`,\n  gemini_embed: `${CONFIG.endpoints.gemini_base}/${CONFIG.models.gemini_embed}:embedContent`,\n};\n\nfunction buildOpenAiBody(model, userPrompt) {\n  const messages = [];\n  if (system) {\n    messages.push({ role: 'system', content: system });\n  }\n  messages.push({ role: 'user', content: userPrompt });\n  const body = {\n    model,\n    messages,\n    max_tokens,\n    temperature: json_mode ? 0.1 : 0.4,\n  };\n  if (json_mode) {\n    body.response_format = { type: 'json_object' };\n  }\n  return body;\n}\n\nfunction buildGeminiChatBody(userPrompt) {\n  const body = {\n    contents: [{ role: 'user', parts: [{ text: userPrompt }] }],\n    generationConfig: {\n      maxOutputTokens: max_tokens,\n      temperature: json_mode ? 0.1 : 0.4,\n    },\n  };\n  if (system) {\n    body.systemInstruction = { parts: [{ text: system }] };\n  }\n  if (json_mode) {\n    body.generationConfig.responseMimeType = 'application/json';\n  }\n  return body;\n}\n\nconst bodies = {\n  groq_fast: buildOpenAiBody(CONFIG.models.groq_fast, prompt),\n  groq_smart: buildOpenAiBody(CONFIG.models.groq_smart, prompt),\n  cerebras_fast: buildOpenAiBody(CONFIG.models.cerebras_fast, prompt),\n  cerebras_smart: buildOpenAiBody(CONFIG.models.cerebras_smart, prompt),\n  cloudflare_fast: buildOpenAiBody(CONFIG.models.cloudflare_fast, prompt),\n  mistral_smart: buildOpenAiBody(CONFIG.models.mistral_smart, prompt),\n  openrouter_free: buildOpenAiBody(CONFIG.models.openrouter_free, prompt),\n  gemini_chat: buildGeminiChatBody(prompt),\n  cloudflare_embed: {\n    model: CONFIG.models.cloudflare_embed,\n    input: [prompt],\n  },\n  gemini_embed: {\n    model: `models/${CONFIG.models.gemini_embed}`,\n    content: {\n      parts: [{ text: prompt }],\n    },\n  },\n};\n\nreturn [\n  {\n    json: {\n      lane,\n      system,\n      prompt,\n      json_mode,\n      max_tokens,\n      effective_enabled,\n      endpoints,\n      models: CONFIG.models,\n      openrouter_headers: CONFIG.openrouter_headers,\n      long_truncation_chars: CONFIG.long_truncation_chars,\n      bodies,\n    },\n  },\n];"
+        "jsCode": "// =============================================================================\n// [Core] LLM Gateway — Central Configuration & Request Normalizer (5-Provider)\n// =============================================================================\n// Toggle any provider to false to instantly bypass policy changes or outages\n// without rewiring the workflow graph.\n// NOTE: N8N_BLOCK_ENV_ACCESS_IN_NODE=true is active; never store API keys here.\n//       Only non-secret endpoints, model IDs, and Cloudflare Account ID belong here.\n// =============================================================================\n\nconst CONFIG = {\n  // All 5 providers enabled by default.\n  // Cloudflare is automatically skipped if cf_account_id still has the REPLACE_ placeholder.\n  enabled_providers: {\n    gemini: true,\n    groq: true,\n    mistral: true,\n    cloudflare: true,\n    openrouter: true,\n  },\n\n  // Non-secret Cloudflare Account ID (Cloudflare Dashboard -> Account Home -> Account ID)\n  cf_account_id: 'REPLACE_WITH_CLOUDFLARE_ACCOUNT_ID',\n\n  endpoints: {\n    gemini_base: 'https://generativelanguage.googleapis.com/v1beta/models',\n    groq: 'https://api.groq.com/openai/v1/chat/completions',\n    mistral: 'https://api.mistral.ai/v1/chat/completions',\n    openrouter: 'https://openrouter.ai/api/v1/chat/completions',\n  },\n\n  // 2026-12 Free-Tier Model IDs (5 active free providers; centralized for 1-place updates)\n  models: {\n    // Google Gemini (AI Studio Free Tier)\n    gemini_flash: 'gemini-3.8-flash',\n    gemini_flash_lite: 'gemini-3.5-flash-lite',\n    gemini_smart: 'gemini-3.8-flash', // Paired with thinkingConfig (thinkingBudget: 2048) on SMART lane\n    gemini_embed: 'gemini-embedding-001',\n\n    // Groq Free Tier (post 2026-12-14 policy; alternative multilingual option: qwen/qwen3.8-27b)\n    groq_fast: 'openai/gpt-oss-20b',\n    groq_smart: 'openai/gpt-oss-120b',\n\n    // Mistral Experiment Free Plan (OpenAI-compatible)\n    mistral_long: 'mistral-small-latest',\n    mistral_smart: 'mistral-large-latest',\n\n    // Cloudflare Workers AI\n    cloudflare_fast: '@cf/meta/llama-3.1-8b-instruct-fast',\n    cloudflare_embed: '@cf/baai/bge-m3',\n\n    // OpenRouter dynamic free-tier meta-router\n    openrouter_free: 'openrouter/free',\n  },\n\n  // Lane-specific default temperatures (overridable via input.temperature)\n  lane_temperatures: {\n    FAST: 0.1,\n    SMART: 0.2,\n    LONG: 0.3,\n    EMBED: 0,\n  },\n\n  // Gemini SMART lane reasoning budget (tokens; includeThoughts=false keeps output clean)\n  smart_gemini_thinking_budget: 2048,\n\n  openrouter_headers: {\n    referer: 'https://n8n.j1hoon.store',\n    title: 'oci-osaka-n8n-gateway',\n  },\n\n  // LONG fallback safe truncation: head 4,500 + marker + tail 1,500 = 6,000 core chars\n  long_truncation: {\n    max_chars: 6000,\n    head_chars: 4500,\n    tail_chars: 1500,\n  },\n};\n\n// -----------------------------------------------------------------------------\n// Normalize incoming request\n// -----------------------------------------------------------------------------\nconst raw = $input.first()?.json ?? {};\nconst validLanes = ['FAST', 'LONG', 'SMART', 'EMBED'];\nconst requestedLane = String(raw.lane || 'LONG').trim().toUpperCase();\nconst lane = validLanes.includes(requestedLane) ? requestedLane : 'LONG';\n\nconst system = typeof raw.system === 'string' ? raw.system.trim() : '';\nconst prompt = typeof raw.prompt === 'string' ? raw.prompt.trim() : String(raw.prompt ?? '').trim();\nconst json_mode = Boolean(raw.json_mode);\n\nconst parsedTemp = Number(raw.temperature);\nconst temperature =\n  raw.temperature !== undefined &&\n  raw.temperature !== null &&\n  raw.temperature !== '' &&\n  Number.isFinite(parsedTemp) &&\n  parsedTemp >= 0 &&\n  parsedTemp <= 2\n    ? parsedTemp\n    : CONFIG.lane_temperatures[lane];\n\nconst defaultMaxTokens = {\n  FAST: 512,\n  LONG: 1536,\n  SMART: 2048,\n  EMBED: 0,\n};\nconst parsedMax = Number(raw.max_tokens);\nconst max_tokens =\n  Number.isFinite(parsedMax) && parsedMax > 0\n    ? Math.min(Math.floor(parsedMax), 8192)\n    : defaultMaxTokens[lane];\n\nif (!prompt) {\n  throw new Error('Core LLM Gateway requires a non-empty \"prompt\" string.');\n}\n\n// Effective provider switches (auto-skip Cloudflare if account_id placeholder is untouched)\nconst cfReady =\n  Boolean(CONFIG.enabled_providers.cloudflare) &&\n  typeof CONFIG.cf_account_id === 'string' &&\n  CONFIG.cf_account_id.trim().length > 0 &&\n  !CONFIG.cf_account_id.startsWith('REPLACE_');\n\nconst effective_enabled = {\n  gemini: Boolean(CONFIG.enabled_providers.gemini),\n  groq: Boolean(CONFIG.enabled_providers.groq),\n  mistral: Boolean(CONFIG.enabled_providers.mistral),\n  cloudflare: cfReady,\n  openrouter: Boolean(CONFIG.enabled_providers.openrouter),\n};\n\nconst cfBase = `https://api.cloudflare.com/client/v4/accounts/${CONFIG.cf_account_id}/ai/v1`;\nconst endpoints = {\n  ...CONFIG.endpoints,\n  cloudflare_chat: `${cfBase}/chat/completions`,\n  cloudflare_embed: `${cfBase}/embeddings`,\n  gemini_flash: `${CONFIG.endpoints.gemini_base}/${CONFIG.models.gemini_flash}:generateContent`,\n  gemini_flash_lite: `${CONFIG.endpoints.gemini_base}/${CONFIG.models.gemini_flash_lite}:generateContent`,\n  gemini_smart: `${CONFIG.endpoints.gemini_base}/${CONFIG.models.gemini_smart}:generateContent`,\n  gemini_embed: `${CONFIG.endpoints.gemini_base}/${CONFIG.models.gemini_embed}:embedContent`,\n};\n\nfunction buildOpenAiBody(model, userPrompt) {\n  const messages = [];\n  if (system) {\n    messages.push({ role: 'system', content: system });\n  }\n  messages.push({ role: 'user', content: userPrompt });\n  const body = {\n    model,\n    messages,\n    max_tokens,\n    temperature,\n  };\n  if (json_mode) {\n    body.response_format = { type: 'json_object' };\n  }\n  return body;\n}\n\nfunction buildGeminiChatBody(userPrompt, enableThinking) {\n  const generationConfig = {\n    maxOutputTokens: max_tokens,\n    temperature,\n  };\n  if (json_mode) {\n    generationConfig.responseMimeType = 'application/json';\n  }\n  if (enableThinking) {\n    generationConfig.thinkingConfig = {\n      includeThoughts: false,\n      thinkingBudget: CONFIG.smart_gemini_thinking_budget,\n    };\n  }\n  const body = {\n    contents: [{ role: 'user', parts: [{ text: userPrompt }] }],\n    generationConfig,\n  };\n  if (system) {\n    body.systemInstruction = { parts: [{ text: system }] };\n  }\n  return body;\n}\n\nconst bodies = {\n  groq_fast: buildOpenAiBody(CONFIG.models.groq_fast, prompt),\n  groq_smart: buildOpenAiBody(CONFIG.models.groq_smart, prompt),\n  cloudflare_fast: buildOpenAiBody(CONFIG.models.cloudflare_fast, prompt),\n  mistral_smart: buildOpenAiBody(CONFIG.models.mistral_smart, prompt),\n  openrouter_free: buildOpenAiBody(CONFIG.models.openrouter_free, prompt),\n  gemini_chat: buildGeminiChatBody(prompt, false),\n  gemini_smart: buildGeminiChatBody(prompt, true),\n  cloudflare_embed: {\n    model: CONFIG.models.cloudflare_embed,\n    input: [prompt],\n  },\n  gemini_embed: {\n    model: `models/${CONFIG.models.gemini_embed}`,\n    content: {\n      parts: [{ text: prompt }],\n    },\n  },\n};\n\nreturn [\n  {\n    json: {\n      lane,\n      system,\n      prompt,\n      json_mode,\n      temperature,\n      max_tokens,\n      effective_enabled,\n      endpoints,\n      models: CONFIG.models,\n      openrouter_headers: CONFIG.openrouter_headers,\n      long_truncation: CONFIG.long_truncation,\n      bodies,\n    },\n  },\n];"
       }
     },
     {
@@ -60,7 +156,7 @@
       "typeVersion": 3.2,
       "position": [
         -120,
-        300
+        260
       ],
       "parameters": {
         "rules": {
@@ -175,7 +271,7 @@
       "typeVersion": 2.2,
       "position": [
         180,
-        -320
+        -340
       ],
       "parameters": {
         "conditions": {
@@ -209,7 +305,7 @@
       "typeVersion": 4.2,
       "position": [
         400,
-        -390
+        -410
       ],
       "onError": "continueErrorOutput",
       "credentials": {
@@ -227,70 +323,7 @@
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify($('Config & Normalize').first().json.bodies.groq_fast) }}",
         "options": {
-          "timeout": 25000
-        }
-      }
-    },
-    {
-      "id": "g-fast-cerebras",
-      "name": "Gate FAST: Cerebras",
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2.2,
-      "position": [
-        660,
-        -320
-      ],
-      "parameters": {
-        "conditions": {
-          "options": {
-            "caseSensitive": true,
-            "leftValue": "",
-            "typeValidation": "strict",
-            "version": 2
-          },
-          "conditions": [
-            {
-              "id": "cond-g-fast-cerebras",
-              "leftValue": "={{ $('Config & Normalize').first().json.effective_enabled.cerebras }}",
-              "rightValue": "",
-              "operator": {
-                "type": "boolean",
-                "operation": "true",
-                "singleValue": true
-              }
-            }
-          ],
-          "combinator": "and"
-        },
-        "options": {}
-      }
-    },
-    {
-      "id": "h-fast-cerebras",
-      "name": "FAST: Cerebras",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [
-        880,
-        -390
-      ],
-      "onError": "continueErrorOutput",
-      "credentials": {
-        "httpHeaderAuth": {
-          "id": "REPLACE_CRED_CEREBRAS",
-          "name": "Cerebras API Key (Bearer)"
-        }
-      },
-      "parameters": {
-        "method": "POST",
-        "url": "={{ $('Config & Normalize').first().json.endpoints.cerebras }}",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth",
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify($('Config & Normalize').first().json.bodies.cerebras_fast) }}",
-        "options": {
-          "timeout": 25000
+          "timeout": 15000
         }
       }
     },
@@ -300,8 +333,8 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        1140,
-        -320
+        660,
+        -340
       ],
       "parameters": {
         "conditions": {
@@ -334,8 +367,8 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1360,
-        -390
+        880,
+        -410
       ],
       "onError": "continueErrorOutput",
       "credentials": {
@@ -353,7 +386,7 @@
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify($('Config & Normalize').first().json.bodies.cloudflare_fast) }}",
         "options": {
-          "timeout": 25000
+          "timeout": 15000
         }
       }
     },
@@ -363,8 +396,8 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        1620,
-        -320
+        1140,
+        -340
       ],
       "parameters": {
         "conditions": {
@@ -397,8 +430,8 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1840,
-        -390
+        1360,
+        -410
       ],
       "onError": "continueErrorOutput",
       "credentials": {
@@ -416,7 +449,7 @@
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify($('Config & Normalize').first().json.bodies.gemini_chat) }}",
         "options": {
-          "timeout": 25000
+          "timeout": 15000
         }
       }
     },
@@ -426,8 +459,8 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        2100,
-        -320
+        1620,
+        -340
       ],
       "parameters": {
         "conditions": {
@@ -460,8 +493,8 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        2320,
-        -390
+        1840,
+        -410
       ],
       "onError": "continueErrorOutput",
       "credentials": {
@@ -479,7 +512,7 @@
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify($('Config & Normalize').first().json.bodies.openrouter_free) }}",
         "options": {
-          "timeout": 30000
+          "timeout": 15000
         },
         "sendHeaders": true,
         "headerParameters": {
@@ -503,7 +536,7 @@
       "typeVersion": 2.2,
       "position": [
         180,
-        80
+        100
       ],
       "parameters": {
         "conditions": {
@@ -537,7 +570,7 @@
       "typeVersion": 4.2,
       "position": [
         400,
-        10
+        30
       ],
       "onError": "continueErrorOutput",
       "credentials": {
@@ -555,7 +588,7 @@
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify($('Config & Normalize').first().json.bodies.gemini_chat) }}",
         "options": {
-          "timeout": 30000
+          "timeout": 28000
         }
       }
     },
@@ -566,7 +599,7 @@
       "typeVersion": 2.2,
       "position": [
         660,
-        80
+        100
       ],
       "parameters": {
         "conditions": {
@@ -600,7 +633,7 @@
       "typeVersion": 4.2,
       "position": [
         880,
-        10
+        30
       ],
       "onError": "continueErrorOutput",
       "credentials": {
@@ -618,22 +651,22 @@
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify($('Config & Normalize').first().json.bodies.gemini_chat) }}",
         "options": {
-          "timeout": 30000
+          "timeout": 28000
         }
       }
     },
     {
       "id": "gw-truncate-long",
-      "name": "Truncate LONG Prompt",
+      "name": "Truncate LONG",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
         1140,
-        80
+        100
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// Safe 6,000-char truncation before falling back from Gemini to smaller-context free models.\nconst cfg = $('Config & Normalize').first().json;\nconst limit = cfg.long_truncation_chars || 6000;\nconst original = cfg.prompt || '';\n\nlet truncated = original;\nlet was_truncated = false;\n\nif (original.length > limit) {\n  was_truncated = true;\n  const slice = original.slice(0, limit);\n  const lastBreak = Math.max(slice.lastIndexOf('\\n'), slice.lastIndexOf('. '), slice.lastIndexOf(' '));\n  const cleanCut = lastBreak > limit * 0.75 ? slice.slice(0, lastBreak) : slice;\n  truncated = `${cleanCut.trim()}\\n\\n[...truncated from ${original.length} to ${limit} chars for fallback model safety]`;\n}\n\nfunction buildOpenAiBody(model) {\n  const messages = [];\n  if (cfg.system) {\n    messages.push({ role: 'system', content: cfg.system });\n  }\n  messages.push({ role: 'user', content: truncated });\n  const body = {\n    model,\n    messages,\n    max_tokens: cfg.max_tokens,\n    temperature: cfg.json_mode ? 0.1 : 0.4,\n  };\n  if (cfg.json_mode) {\n    body.response_format = { type: 'json_object' };\n  }\n  return body;\n}\n\nreturn [\n  {\n    json: {\n      was_truncated,\n      original_length: original.length,\n      truncated_length: truncated.length,\n      bodies_truncated: {\n        mistral_long: buildOpenAiBody(cfg.models.mistral_long),\n        groq_smart: buildOpenAiBody(cfg.models.groq_smart),\n        openrouter_free: buildOpenAiBody(cfg.models.openrouter_free),\n      },\n    },\n  },\n];"
+        "jsCode": "// Head + Tail preservation truncation (> 6,000 chars -> head 4,500 + marker + tail 1,500)\n// Preserves both opening context and concluding findings when falling back from Gemini.\nconst cfg = $('Config & Normalize').first().json;\nconst maxChars = cfg.long_truncation?.max_chars || 6000;\nconst headChars = cfg.long_truncation?.head_chars || 4500;\nconst tailChars = cfg.long_truncation?.tail_chars || 1500;\nconst original = cfg.prompt || '';\n\nlet finalPrompt = original;\nlet truncated = false;\n\nif (original.length > maxChars) {\n  truncated = true;\n  const head = original.slice(0, headChars).trimEnd();\n  const tail = original.slice(original.length - tailChars).trimStart();\n  finalPrompt = `${head}\\n\\n[...중략...]\\n\\n${tail}`;\n}\n\nfunction buildOpenAiBody(model) {\n  const messages = [];\n  if (cfg.system) {\n    messages.push({ role: 'system', content: cfg.system });\n  }\n  messages.push({ role: 'user', content: finalPrompt });\n  const body = {\n    model,\n    messages,\n    max_tokens: cfg.max_tokens,\n    temperature: cfg.temperature,\n  };\n  if (cfg.json_mode) {\n    body.response_format = { type: 'json_object' };\n  }\n  return body;\n}\n\nreturn [\n  {\n    json: {\n      truncated,\n      original_length: original.length,\n      truncated_length: finalPrompt.length,\n      bodies_truncated: {\n        mistral_long: buildOpenAiBody(cfg.models.mistral_long),\n        groq_smart: buildOpenAiBody(cfg.models.groq_smart),\n        openrouter_free: buildOpenAiBody(cfg.models.openrouter_free),\n      },\n    },\n  },\n];"
       }
     },
     {
@@ -643,7 +676,7 @@
       "typeVersion": 2.2,
       "position": [
         1400,
-        80
+        100
       ],
       "parameters": {
         "conditions": {
@@ -677,7 +710,7 @@
       "typeVersion": 4.2,
       "position": [
         1620,
-        10
+        30
       ],
       "onError": "continueErrorOutput",
       "credentials": {
@@ -693,20 +726,20 @@
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify($('Truncate LONG Prompt').first().json.bodies_truncated.mistral_long) }}",
+        "jsonBody": "={{ JSON.stringify($('Truncate LONG').first().json.bodies_truncated.mistral_long) }}",
         "options": {
-          "timeout": 30000
+          "timeout": 28000
         }
       }
     },
     {
       "id": "g-long-groq",
-      "name": "Gate LONG: Groq 70B",
+      "name": "Gate LONG: Groq 120B",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
         1880,
-        80
+        100
       ],
       "parameters": {
         "conditions": {
@@ -735,12 +768,12 @@
     },
     {
       "id": "h-long-groq",
-      "name": "LONG: Groq 70B",
+      "name": "LONG: Groq 120B",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
         2100,
-        10
+        30
       ],
       "onError": "continueErrorOutput",
       "credentials": {
@@ -756,9 +789,9 @@
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify($('Truncate LONG Prompt').first().json.bodies_truncated.groq_smart) }}",
+        "jsonBody": "={{ JSON.stringify($('Truncate LONG').first().json.bodies_truncated.groq_smart) }}",
         "options": {
-          "timeout": 30000
+          "timeout": 28000
         }
       }
     },
@@ -769,7 +802,7 @@
       "typeVersion": 2.2,
       "position": [
         2360,
-        80
+        100
       ],
       "parameters": {
         "conditions": {
@@ -803,7 +836,7 @@
       "typeVersion": 4.2,
       "position": [
         2580,
-        10
+        30
       ],
       "onError": "continueErrorOutput",
       "credentials": {
@@ -819,9 +852,9 @@
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify($('Truncate LONG Prompt').first().json.bodies_truncated.openrouter_free) }}",
+        "jsonBody": "={{ JSON.stringify($('Truncate LONG').first().json.bodies_truncated.openrouter_free) }}",
         "options": {
-          "timeout": 30000
+          "timeout": 28000
         },
         "sendHeaders": true,
         "headerParameters": {
@@ -845,7 +878,7 @@
       "typeVersion": 2.2,
       "position": [
         180,
-        480
+        540
       ],
       "parameters": {
         "conditions": {
@@ -879,7 +912,7 @@
       "typeVersion": 4.2,
       "position": [
         400,
-        410
+        470
       ],
       "onError": "continueErrorOutput",
       "credentials": {
@@ -895,9 +928,9 @@
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify($('Config & Normalize').first().json.bodies.gemini_chat) }}",
+        "jsonBody": "={{ JSON.stringify($('Config & Normalize').first().json.bodies.gemini_smart) }}",
         "options": {
-          "timeout": 30000
+          "timeout": 28000
         }
       }
     },
@@ -908,7 +941,7 @@
       "typeVersion": 2.2,
       "position": [
         660,
-        480
+        540
       ],
       "parameters": {
         "conditions": {
@@ -942,7 +975,7 @@
       "typeVersion": 4.2,
       "position": [
         880,
-        410
+        470
       ],
       "onError": "continueErrorOutput",
       "credentials": {
@@ -960,81 +993,18 @@
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify($('Config & Normalize').first().json.bodies.mistral_smart) }}",
         "options": {
-          "timeout": 30000
-        }
-      }
-    },
-    {
-      "id": "g-smart-cerebras",
-      "name": "Gate SMART: Cerebras",
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2.2,
-      "position": [
-        1140,
-        480
-      ],
-      "parameters": {
-        "conditions": {
-          "options": {
-            "caseSensitive": true,
-            "leftValue": "",
-            "typeValidation": "strict",
-            "version": 2
-          },
-          "conditions": [
-            {
-              "id": "cond-g-smart-cerebras",
-              "leftValue": "={{ $('Config & Normalize').first().json.effective_enabled.cerebras }}",
-              "rightValue": "",
-              "operator": {
-                "type": "boolean",
-                "operation": "true",
-                "singleValue": true
-              }
-            }
-          ],
-          "combinator": "and"
-        },
-        "options": {}
-      }
-    },
-    {
-      "id": "h-smart-cerebras",
-      "name": "SMART: Cerebras",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [
-        1360,
-        410
-      ],
-      "onError": "continueErrorOutput",
-      "credentials": {
-        "httpHeaderAuth": {
-          "id": "REPLACE_CRED_CEREBRAS",
-          "name": "Cerebras API Key (Bearer)"
-        }
-      },
-      "parameters": {
-        "method": "POST",
-        "url": "={{ $('Config & Normalize').first().json.endpoints.cerebras }}",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth",
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify($('Config & Normalize').first().json.bodies.cerebras_smart) }}",
-        "options": {
-          "timeout": 30000
+          "timeout": 28000
         }
       }
     },
     {
       "id": "g-smart-groq",
-      "name": "Gate SMART: Groq 70B",
+      "name": "Gate SMART: Groq 120B",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        1620,
-        480
+        1140,
+        540
       ],
       "parameters": {
         "conditions": {
@@ -1063,12 +1033,12 @@
     },
     {
       "id": "h-smart-groq",
-      "name": "SMART: Groq 70B",
+      "name": "SMART: Groq 120B",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1840,
-        410
+        1360,
+        470
       ],
       "onError": "continueErrorOutput",
       "credentials": {
@@ -1086,7 +1056,7 @@
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify($('Config & Normalize').first().json.bodies.groq_smart) }}",
         "options": {
-          "timeout": 30000
+          "timeout": 28000
         }
       }
     },
@@ -1096,8 +1066,8 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        2100,
-        480
+        1620,
+        540
       ],
       "parameters": {
         "conditions": {
@@ -1130,8 +1100,8 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        2320,
-        410
+        1840,
+        470
       ],
       "onError": "continueErrorOutput",
       "credentials": {
@@ -1149,7 +1119,7 @@
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify($('Config & Normalize').first().json.bodies.openrouter_free) }}",
         "options": {
-          "timeout": 30000
+          "timeout": 28000
         },
         "sendHeaders": true,
         "headerParameters": {
@@ -1173,7 +1143,7 @@
       "typeVersion": 2.2,
       "position": [
         180,
-        860
+        960
       ],
       "parameters": {
         "conditions": {
@@ -1207,7 +1177,7 @@
       "typeVersion": 4.2,
       "position": [
         400,
-        790
+        890
       ],
       "onError": "continueErrorOutput",
       "credentials": {
@@ -1225,7 +1195,7 @@
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify($('Config & Normalize').first().json.bodies.cloudflare_embed) }}",
         "options": {
-          "timeout": 25000
+          "timeout": 15000
         }
       }
     },
@@ -1236,7 +1206,7 @@
       "typeVersion": 2.2,
       "position": [
         660,
-        860
+        960
       ],
       "parameters": {
         "conditions": {
@@ -1270,7 +1240,7 @@
       "typeVersion": 4.2,
       "position": [
         880,
-        790
+        890
       ],
       "onError": "continueErrorOutput",
       "credentials": {
@@ -1288,36 +1258,36 @@
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify($('Config & Normalize').first().json.bodies.gemini_embed) }}",
         "options": {
-          "timeout": 25000
+          "timeout": 15000
         }
       }
     },
     {
-      "id": "gw-format-success",
-      "name": "Format Success",
+      "id": "gw-normalize-success",
+      "name": "Normalize Success",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        3000,
-        160
+        3020,
+        140
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "const cfg = $('Config & Normalize').first().json;\nconst lane = cfg.lane;\nconst m = cfg.models;\n\nconst LANE_CHAINS = {\n  FAST: [\n    { node: 'FAST: Groq', provider: 'groq', model: m.groq_fast, kind: 'openai' },\n    { node: 'FAST: Cerebras', provider: 'cerebras', model: m.cerebras_fast, kind: 'openai' },\n    { node: 'FAST: Cloudflare', provider: 'cloudflare', model: m.cloudflare_fast, kind: 'openai' },\n    { node: 'FAST: Gemini Lite', provider: 'gemini', model: m.gemini_flash_lite, kind: 'gemini_chat' },\n    { node: 'FAST: OpenRouter', provider: 'openrouter', model: m.openrouter_free, kind: 'openai' },\n  ],\n  LONG: [\n    { node: 'LONG: Gemini Flash', provider: 'gemini', model: m.gemini_flash, kind: 'gemini_chat' },\n    { node: 'LONG: Gemini Lite', provider: 'gemini', model: m.gemini_flash_lite, kind: 'gemini_chat' },\n    { node: 'LONG: Mistral', provider: 'mistral', model: m.mistral_long, kind: 'openai' },\n    { node: 'LONG: Groq 70B', provider: 'groq', model: m.groq_smart, kind: 'openai' },\n    { node: 'LONG: OpenRouter', provider: 'openrouter', model: m.openrouter_free, kind: 'openai' },\n  ],\n  SMART: [\n    { node: 'SMART: Gemini', provider: 'gemini', model: m.gemini_smart, kind: 'gemini_chat' },\n    { node: 'SMART: Mistral', provider: 'mistral', model: m.mistral_smart, kind: 'openai' },\n    { node: 'SMART: Cerebras', provider: 'cerebras', model: m.cerebras_smart, kind: 'openai' },\n    { node: 'SMART: Groq 70B', provider: 'groq', model: m.groq_smart, kind: 'openai' },\n    { node: 'SMART: OpenRouter', provider: 'openrouter', model: m.openrouter_free, kind: 'openai' },\n  ],\n  EMBED: [\n    { node: 'EMBED: Cloudflare', provider: 'cloudflare', model: m.cloudflare_embed, kind: 'openai_embed' },\n    { node: 'EMBED: Gemini', provider: 'gemini', model: m.gemini_embed, kind: 'gemini_embed' },\n  ],\n};\n\nfunction isNodeExecuted(nodeName) {\n  try {\n    return Boolean($(nodeName).isExecuted);\n  } catch (e) {\n    return false;\n  }\n}\n\nfunction extractNodeError(nodeName) {\n  try {\n    const data = $(nodeName).first()?.json;\n    if (!data) return 'request failed';\n    if (typeof data.error === 'string') return data.error;\n    if (data.error?.message) return String(data.error.message);\n    if (data.message) return String(data.message);\n    return 'HTTP error or timeout';\n  } catch (e) {\n    return 'request failed';\n  }\n}\n\nconst chain = LANE_CHAINS[lane] || [];\nconst payload = $input.first()?.json ?? {};\n\nlet winnerIdx = -1;\nfor (let i = chain.length - 1; i >= 0; i--) {\n  if (isNodeExecuted(chain[i].node)) {\n    winnerIdx = i;\n    break;\n  }\n}\n\nconst winner = winnerIdx >= 0 ? chain[winnerIdx] : { provider: 'unknown', model: 'unknown', kind: 'openai' };\nconst attempts = [];\n\nfor (let i = 0; i <= winnerIdx; i++) {\n  const step = chain[i];\n  if (i === winnerIdx) {\n    attempts.push({ provider: step.provider, model: step.model, status: 'succeeded' });\n  } else if (isNodeExecuted(step.node)) {\n    attempts.push({\n      provider: step.provider,\n      model: step.model,\n      status: 'failed',\n      error: extractNodeError(step.node),\n    });\n  } else {\n    attempts.push({ provider: step.provider, model: step.model, status: 'skipped' });\n  }\n}\n\nlet content = null;\nlet embedding = null;\nlet apiError = null;\n\nif (payload?.error) {\n  apiError = typeof payload.error === 'string' ? payload.error : (payload.error.message || JSON.stringify(payload.error));\n} else if (winner.kind === 'gemini_chat') {\n  const parts = payload?.candidates?.[0]?.content?.parts || [];\n  content = parts.map((p) => p?.text || '').join('').trim() || null;\n  if (!content) apiError = 'Gemini returned empty candidates';\n} else if (winner.kind === 'openai') {\n  const msg = payload?.choices?.[0]?.message?.content;\n  if (typeof msg === 'string') {\n    content = msg.trim();\n  } else if (Array.isArray(msg)) {\n    content = msg.map((part) => part?.text || '').join('').trim();\n  } else if (typeof payload?.result?.response === 'string') {\n    content = payload.result.response.trim();\n  }\n  if (!content) apiError = `${winner.provider} returned empty completion`;\n} else if (winner.kind === 'openai_embed') {\n  const vec = payload?.data?.[0]?.embedding ?? payload?.result?.data?.[0] ?? null;\n  if (Array.isArray(vec) && vec.length > 0) {\n    embedding = vec;\n  } else {\n    apiError = 'Cloudflare Workers AI returned empty embedding vector';\n  }\n} else if (winner.kind === 'gemini_embed') {\n  const vec = payload?.embedding?.values ?? payload?.embeddings?.[0]?.values ?? null;\n  if (Array.isArray(vec) && vec.length > 0) {\n    embedding = vec;\n  } else {\n    apiError = 'Gemini Embedding API returned empty vector';\n  }\n}\n\nreturn [\n  {\n    json: {\n      ok: !apiError,\n      lane,\n      provider: winner.provider,\n      model: winner.model,\n      content,\n      embedding,\n      fallback_used: winnerIdx > 0,\n      attempts,\n      error: apiError,\n    },\n  },\n];"
+        "jsCode": "const cfg = $('Config & Normalize').first().json;\nconst lane = cfg.lane;\nconst m = cfg.models;\n\nconst LANE_CHAINS = {\n  FAST: [\n    { node: 'FAST: Groq', provider: 'groq', model: m.groq_fast, kind: 'openai' },\n    { node: 'FAST: Cloudflare', provider: 'cloudflare', model: m.cloudflare_fast, kind: 'openai' },\n    { node: 'FAST: Gemini Lite', provider: 'gemini', model: m.gemini_flash_lite, kind: 'gemini_chat' },\n    { node: 'FAST: OpenRouter', provider: 'openrouter', model: m.openrouter_free, kind: 'openai' },\n  ],\n  LONG: [\n    { node: 'LONG: Gemini Flash', provider: 'gemini', model: m.gemini_flash, kind: 'gemini_chat' },\n    { node: 'LONG: Gemini Lite', provider: 'gemini', model: m.gemini_flash_lite, kind: 'gemini_chat' },\n    { node: 'LONG: Mistral', provider: 'mistral', model: m.mistral_long, kind: 'openai' },\n    { node: 'LONG: Groq 120B', provider: 'groq', model: m.groq_smart, kind: 'openai' },\n    { node: 'LONG: OpenRouter', provider: 'openrouter', model: m.openrouter_free, kind: 'openai' },\n  ],\n  SMART: [\n    { node: 'SMART: Gemini', provider: 'gemini', model: m.gemini_smart, kind: 'gemini_chat' },\n    { node: 'SMART: Mistral', provider: 'mistral', model: m.mistral_smart, kind: 'openai' },\n    { node: 'SMART: Groq 120B', provider: 'groq', model: m.groq_smart, kind: 'openai' },\n    { node: 'SMART: OpenRouter', provider: 'openrouter', model: m.openrouter_free, kind: 'openai' },\n  ],\n  EMBED: [\n    { node: 'EMBED: Cloudflare', provider: 'cloudflare', model: m.cloudflare_embed, kind: 'openai_embed' },\n    { node: 'EMBED: Gemini', provider: 'gemini', model: m.gemini_embed, kind: 'gemini_embed' },\n  ],\n};\n\nfunction isNodeExecuted(nodeName) {\n  try {\n    return Boolean($(nodeName).isExecuted);\n  } catch (e) {\n    return false;\n  }\n}\n\nfunction getTruncatedFlag() {\n  try {\n    if ($('Truncate LONG').isExecuted) {\n      return Boolean($('Truncate LONG').first()?.json?.truncated);\n    }\n  } catch (e) {}\n  return false;\n}\n\nfunction extractNodeError(nodeName) {\n  try {\n    const data = $(nodeName).first()?.json;\n    if (!data) return 'request failed';\n    if (typeof data.error === 'string') return data.error;\n    if (data.error?.message) return String(data.error.message);\n    if (data.message) return String(data.message);\n    return 'HTTP error or timeout';\n  } catch (e) {\n    return 'request failed';\n  }\n}\n\nconst chain = LANE_CHAINS[lane] || [];\nconst payload = $input.first()?.json ?? {};\n\nlet winnerIdx = -1;\nfor (let i = chain.length - 1; i >= 0; i--) {\n  if (isNodeExecuted(chain[i].node)) {\n    winnerIdx = i;\n    break;\n  }\n}\n\nconst winner = winnerIdx >= 0 ? chain[winnerIdx] : { provider: 'unknown', model: 'unknown', kind: 'openai' };\nconst attempts = [];\n\nfor (let i = 0; i <= winnerIdx; i++) {\n  const step = chain[i];\n  if (i === winnerIdx) {\n    attempts.push({ provider: step.provider, model: step.model, status: 'succeeded' });\n  } else if (isNodeExecuted(step.node)) {\n    attempts.push({\n      provider: step.provider,\n      model: step.model,\n      status: 'failed',\n      error: extractNodeError(step.node),\n    });\n  } else {\n    attempts.push({ provider: step.provider, model: step.model, status: 'skipped' });\n  }\n}\n\n// Extract outermost balanced JSON object/array from noisy LLM text\nfunction extractJsonCandidate(rawText) {\n  let cleaned = String(rawText || '').trim();\n  // Strip fenced code block if present\n  const fenceMatch = cleaned.match(/```(?:json|JSON)?\\s*([\\s\\S]*?)```/);\n  if (fenceMatch && fenceMatch[1]) {\n    cleaned = fenceMatch[1].trim();\n  }\n  const objIdx = cleaned.indexOf('{');\n  const arrIdx = cleaned.indexOf('[');\n  let start = -1;\n  let openCh = '';\n  let closeCh = '';\n  if (objIdx !== -1 && (arrIdx === -1 || objIdx < arrIdx)) {\n    start = objIdx;\n    openCh = '{';\n    closeCh = '}';\n  } else if (arrIdx !== -1) {\n    start = arrIdx;\n    openCh = '[';\n    closeCh = ']';\n  } else {\n    return cleaned;\n  }\n\n  let depth = 0;\n  let inString = false;\n  let escaped = false;\n  for (let i = start; i < cleaned.length; i++) {\n    const ch = cleaned[i];\n    if (inString) {\n      if (escaped) {\n        escaped = false;\n      } else if (ch === '\\\\') {\n        escaped = true;\n      } else if (ch === '\"') {\n        inString = false;\n      }\n      continue;\n    }\n    if (ch === '\"') {\n      inString = true;\n    } else if (ch === openCh) {\n      depth++;\n    } else if (ch === closeCh) {\n      depth--;\n      if (depth === 0) {\n        return cleaned.slice(start, i + 1);\n      }\n    }\n  }\n  return cleaned.slice(start);\n}\n\nlet content = null;\nlet embedding = null;\nlet parsed_json = null;\nlet valid_json = null;\nlet apiError = null;\n\nif (payload?.error) {\n  apiError = typeof payload.error === 'string'\n    ? payload.error\n    : (payload.error.message || JSON.stringify(payload.error));\n} else if (winner.kind === 'gemini_chat') {\n  const parts = (payload?.candidates?.[0]?.content?.parts || []).filter((p) => !p?.thought);\n  const text = parts.map((p) => (typeof p?.text === 'string' ? p.text : '')).join('').trim();\n  if (text.length > 0) {\n    content = text;\n  } else {\n    apiError = 'EMPTY_RESPONSE';\n  }\n} else if (winner.kind === 'openai') {\n  const msg = payload?.choices?.[0]?.message?.content;\n  let text = '';\n  if (typeof msg === 'string') {\n    text = msg.trim();\n  } else if (Array.isArray(msg)) {\n    text = msg.map((part) => (typeof part?.text === 'string' ? part.text : '')).join('').trim();\n  } else if (typeof payload?.result?.response === 'string') {\n    text = payload.result.response.trim();\n  }\n  if (text.length > 0) {\n    content = text;\n  } else {\n    apiError = 'EMPTY_RESPONSE';\n  }\n} else if (winner.kind === 'openai_embed') {\n  const vec = payload?.data?.[0]?.embedding ?? payload?.result?.data?.[0] ?? null;\n  if (Array.isArray(vec) && vec.length > 0) {\n    embedding = vec;\n  } else {\n    apiError = 'EMPTY_RESPONSE';\n  }\n} else if (winner.kind === 'gemini_embed') {\n  const vec = payload?.embedding?.values ?? payload?.embeddings?.[0]?.values ?? null;\n  if (Array.isArray(vec) && vec.length > 0) {\n    embedding = vec;\n  } else {\n    apiError = 'EMPTY_RESPONSE';\n  }\n}\n\n// JSON cleaning & recovery ONLY when json_mode === true and content is present (no wasteful retry on parse fail)\nif (!apiError && cfg.json_mode && lane !== 'EMBED' && content !== null) {\n  try {\n    const candidate = extractJsonCandidate(content);\n    parsed_json = JSON.parse(candidate);\n    valid_json = true;\n  } catch (e) {\n    parsed_json = null;\n    valid_json = false;\n  }\n}\n\nreturn [\n  {\n    json: {\n      ok: !apiError,\n      lane,\n      provider: winner.provider,\n      model: winner.model,\n      content,\n      parsed_json,\n      valid_json,\n      embedding,\n      fallback_used: winnerIdx > 0,\n      truncated: getTruncatedFlag(),\n      attempts,\n      error: apiError,\n    },\n  },\n];"
       }
     },
     {
-      "id": "gw-format-failure",
-      "name": "Format Failure",
+      "id": "gw-normalize-failure",
+      "name": "Normalize Failure",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        3000,
-        440
+        3020,
+        420
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "const cfg = $('Config & Normalize').first().json;\nconst lane = cfg.lane;\nconst m = cfg.models;\n\nconst LANE_CHAINS = {\n  FAST: [\n    { node: 'FAST: Groq', provider: 'groq', model: m.groq_fast, kind: 'openai' },\n    { node: 'FAST: Cerebras', provider: 'cerebras', model: m.cerebras_fast, kind: 'openai' },\n    { node: 'FAST: Cloudflare', provider: 'cloudflare', model: m.cloudflare_fast, kind: 'openai' },\n    { node: 'FAST: Gemini Lite', provider: 'gemini', model: m.gemini_flash_lite, kind: 'gemini_chat' },\n    { node: 'FAST: OpenRouter', provider: 'openrouter', model: m.openrouter_free, kind: 'openai' },\n  ],\n  LONG: [\n    { node: 'LONG: Gemini Flash', provider: 'gemini', model: m.gemini_flash, kind: 'gemini_chat' },\n    { node: 'LONG: Gemini Lite', provider: 'gemini', model: m.gemini_flash_lite, kind: 'gemini_chat' },\n    { node: 'LONG: Mistral', provider: 'mistral', model: m.mistral_long, kind: 'openai' },\n    { node: 'LONG: Groq 70B', provider: 'groq', model: m.groq_smart, kind: 'openai' },\n    { node: 'LONG: OpenRouter', provider: 'openrouter', model: m.openrouter_free, kind: 'openai' },\n  ],\n  SMART: [\n    { node: 'SMART: Gemini', provider: 'gemini', model: m.gemini_smart, kind: 'gemini_chat' },\n    { node: 'SMART: Mistral', provider: 'mistral', model: m.mistral_smart, kind: 'openai' },\n    { node: 'SMART: Cerebras', provider: 'cerebras', model: m.cerebras_smart, kind: 'openai' },\n    { node: 'SMART: Groq 70B', provider: 'groq', model: m.groq_smart, kind: 'openai' },\n    { node: 'SMART: OpenRouter', provider: 'openrouter', model: m.openrouter_free, kind: 'openai' },\n  ],\n  EMBED: [\n    { node: 'EMBED: Cloudflare', provider: 'cloudflare', model: m.cloudflare_embed, kind: 'openai_embed' },\n    { node: 'EMBED: Gemini', provider: 'gemini', model: m.gemini_embed, kind: 'gemini_embed' },\n  ],\n};\n\nfunction isNodeExecuted(nodeName) {\n  try {\n    return Boolean($(nodeName).isExecuted);\n  } catch (e) {\n    return false;\n  }\n}\n\nfunction extractNodeError(nodeName) {\n  try {\n    const data = $(nodeName).first()?.json;\n    if (!data) return 'request failed';\n    if (typeof data.error === 'string') return data.error;\n    if (data.error?.message) return String(data.error.message);\n    if (data.message) return String(data.message);\n    return 'HTTP error or timeout';\n  } catch (e) {\n    return 'request failed';\n  }\n}\n\nconst chain = LANE_CHAINS[lane] || [];\nconst attempts = [];\nlet lastError = null;\n\nfor (const step of chain) {\n  if (isNodeExecuted(step.node)) {\n    const err = extractNodeError(step.node);\n    lastError = `${step.provider}: ${err}`;\n    attempts.push({\n      provider: step.provider,\n      model: step.model,\n      status: 'failed',\n      error: err,\n    });\n  } else {\n    attempts.push({\n      provider: step.provider,\n      model: step.model,\n      status: 'skipped',\n    });\n  }\n}\n\nconst errorMessage =\n  lastError ||\n  `No enabled providers succeeded for lane ${lane}. Check enabled_providers and n8n Credentials.`;\n\nreturn [\n  {\n    json: {\n      ok: false,\n      lane,\n      provider: null,\n      model: null,\n      content: null,\n      embedding: null,\n      fallback_used: true,\n      attempts,\n      error: errorMessage,\n    },\n  },\n];"
+        "jsCode": "const cfg = $('Config & Normalize').first().json;\nconst lane = cfg.lane;\nconst m = cfg.models;\n\nconst LANE_CHAINS = {\n  FAST: [\n    { node: 'FAST: Groq', provider: 'groq', model: m.groq_fast, kind: 'openai' },\n    { node: 'FAST: Cloudflare', provider: 'cloudflare', model: m.cloudflare_fast, kind: 'openai' },\n    { node: 'FAST: Gemini Lite', provider: 'gemini', model: m.gemini_flash_lite, kind: 'gemini_chat' },\n    { node: 'FAST: OpenRouter', provider: 'openrouter', model: m.openrouter_free, kind: 'openai' },\n  ],\n  LONG: [\n    { node: 'LONG: Gemini Flash', provider: 'gemini', model: m.gemini_flash, kind: 'gemini_chat' },\n    { node: 'LONG: Gemini Lite', provider: 'gemini', model: m.gemini_flash_lite, kind: 'gemini_chat' },\n    { node: 'LONG: Mistral', provider: 'mistral', model: m.mistral_long, kind: 'openai' },\n    { node: 'LONG: Groq 120B', provider: 'groq', model: m.groq_smart, kind: 'openai' },\n    { node: 'LONG: OpenRouter', provider: 'openrouter', model: m.openrouter_free, kind: 'openai' },\n  ],\n  SMART: [\n    { node: 'SMART: Gemini', provider: 'gemini', model: m.gemini_smart, kind: 'gemini_chat' },\n    { node: 'SMART: Mistral', provider: 'mistral', model: m.mistral_smart, kind: 'openai' },\n    { node: 'SMART: Groq 120B', provider: 'groq', model: m.groq_smart, kind: 'openai' },\n    { node: 'SMART: OpenRouter', provider: 'openrouter', model: m.openrouter_free, kind: 'openai' },\n  ],\n  EMBED: [\n    { node: 'EMBED: Cloudflare', provider: 'cloudflare', model: m.cloudflare_embed, kind: 'openai_embed' },\n    { node: 'EMBED: Gemini', provider: 'gemini', model: m.gemini_embed, kind: 'gemini_embed' },\n  ],\n};\n\nfunction isNodeExecuted(nodeName) {\n  try {\n    return Boolean($(nodeName).isExecuted);\n  } catch (e) {\n    return false;\n  }\n}\n\nfunction getTruncatedFlag() {\n  try {\n    if ($('Truncate LONG').isExecuted) {\n      return Boolean($('Truncate LONG').first()?.json?.truncated);\n    }\n  } catch (e) {}\n  return false;\n}\n\nfunction extractNodeError(nodeName) {\n  try {\n    const data = $(nodeName).first()?.json;\n    if (!data) return 'request failed';\n    if (typeof data.error === 'string') return data.error;\n    if (data.error?.message) return String(data.error.message);\n    if (data.message) return String(data.message);\n    return 'HTTP error or timeout';\n  } catch (e) {\n    return 'request failed';\n  }\n}\n\nconst chain = LANE_CHAINS[lane] || [];\nconst attempts = [];\nlet lastError = null;\n\nfor (const step of chain) {\n  if (isNodeExecuted(step.node)) {\n    const err = extractNodeError(step.node);\n    lastError = `${step.provider}: ${err}`;\n    attempts.push({\n      provider: step.provider,\n      model: step.model,\n      status: 'failed',\n      error: err,\n    });\n  } else {\n    attempts.push({\n      provider: step.provider,\n      model: step.model,\n      status: 'skipped',\n    });\n  }\n}\n\nconst errorMessage =\n  lastError ||\n  `No enabled providers succeeded for lane ${lane}. Check enabled_providers and n8n Credentials.`;\n\nreturn [\n  {\n    json: {\n      ok: false,\n      lane,\n      provider: null,\n      model: null,\n      content: null,\n      parsed_json: null,\n      valid_json: cfg.json_mode ? false : null,\n      embedding: null,\n      fallback_used: true,\n      truncated: getTruncatedFlag(),\n      attempts,\n      error: errorMessage,\n    },\n  },\n];"
       }
     }
   ],
@@ -1398,7 +1368,7 @@
         ],
         [
           {
-            "node": "Format Failure",
+            "node": "Normalize Failure",
             "type": "main",
             "index": 0
           }
@@ -1416,7 +1386,7 @@
         ],
         [
           {
-            "node": "Gate FAST: Cerebras",
+            "node": "Gate FAST: Cloudflare",
             "type": "main",
             "index": 0
           }
@@ -1427,43 +1397,7 @@
       "main": [
         [
           {
-            "node": "Format Success",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Gate FAST: Cerebras",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Gate FAST: Cerebras": {
-      "main": [
-        [
-          {
-            "node": "FAST: Cerebras",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Gate FAST: Cloudflare",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "FAST: Cerebras": {
-      "main": [
-        [
-          {
-            "node": "Format Success",
+            "node": "Normalize Success",
             "type": "main",
             "index": 0
           }
@@ -1499,7 +1433,7 @@
       "main": [
         [
           {
-            "node": "Format Success",
+            "node": "Normalize Success",
             "type": "main",
             "index": 0
           }
@@ -1535,7 +1469,7 @@
       "main": [
         [
           {
-            "node": "Format Success",
+            "node": "Normalize Success",
             "type": "main",
             "index": 0
           }
@@ -1560,7 +1494,7 @@
         ],
         [
           {
-            "node": "Format Failure",
+            "node": "Normalize Failure",
             "type": "main",
             "index": 0
           }
@@ -1571,14 +1505,14 @@
       "main": [
         [
           {
-            "node": "Format Success",
+            "node": "Normalize Success",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Format Failure",
+            "node": "Normalize Failure",
             "type": "main",
             "index": 0
           }
@@ -1607,7 +1541,7 @@
       "main": [
         [
           {
-            "node": "Format Success",
+            "node": "Normalize Success",
             "type": "main",
             "index": 0
           }
@@ -1632,7 +1566,7 @@
         ],
         [
           {
-            "node": "Truncate LONG Prompt",
+            "node": "Truncate LONG",
             "type": "main",
             "index": 0
           }
@@ -1643,21 +1577,21 @@
       "main": [
         [
           {
-            "node": "Format Success",
+            "node": "Normalize Success",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Truncate LONG Prompt",
+            "node": "Truncate LONG",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Truncate LONG Prompt": {
+    "Truncate LONG": {
       "main": [
         [
           {
@@ -1679,7 +1613,7 @@
         ],
         [
           {
-            "node": "Gate LONG: Groq 70B",
+            "node": "Gate LONG: Groq 120B",
             "type": "main",
             "index": 0
           }
@@ -1690,25 +1624,25 @@
       "main": [
         [
           {
-            "node": "Format Success",
+            "node": "Normalize Success",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Gate LONG: Groq 70B",
+            "node": "Gate LONG: Groq 120B",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Gate LONG: Groq 70B": {
+    "Gate LONG: Groq 120B": {
       "main": [
         [
           {
-            "node": "LONG: Groq 70B",
+            "node": "LONG: Groq 120B",
             "type": "main",
             "index": 0
           }
@@ -1722,11 +1656,11 @@
         ]
       ]
     },
-    "LONG: Groq 70B": {
+    "LONG: Groq 120B": {
       "main": [
         [
           {
-            "node": "Format Success",
+            "node": "Normalize Success",
             "type": "main",
             "index": 0
           }
@@ -1751,7 +1685,7 @@
         ],
         [
           {
-            "node": "Format Failure",
+            "node": "Normalize Failure",
             "type": "main",
             "index": 0
           }
@@ -1762,14 +1696,14 @@
       "main": [
         [
           {
-            "node": "Format Success",
+            "node": "Normalize Success",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Format Failure",
+            "node": "Normalize Failure",
             "type": "main",
             "index": 0
           }
@@ -1798,7 +1732,7 @@
       "main": [
         [
           {
-            "node": "Format Success",
+            "node": "Normalize Success",
             "type": "main",
             "index": 0
           }
@@ -1823,7 +1757,7 @@
         ],
         [
           {
-            "node": "Gate SMART: Cerebras",
+            "node": "Gate SMART: Groq 120B",
             "type": "main",
             "index": 0
           }
@@ -1834,61 +1768,25 @@
       "main": [
         [
           {
-            "node": "Format Success",
+            "node": "Normalize Success",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Gate SMART: Cerebras",
+            "node": "Gate SMART: Groq 120B",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Gate SMART: Cerebras": {
+    "Gate SMART: Groq 120B": {
       "main": [
         [
           {
-            "node": "SMART: Cerebras",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Gate SMART: Groq 70B",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "SMART: Cerebras": {
-      "main": [
-        [
-          {
-            "node": "Format Success",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Gate SMART: Groq 70B",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Gate SMART: Groq 70B": {
-      "main": [
-        [
-          {
-            "node": "SMART: Groq 70B",
+            "node": "SMART: Groq 120B",
             "type": "main",
             "index": 0
           }
@@ -1902,11 +1800,11 @@
         ]
       ]
     },
-    "SMART: Groq 70B": {
+    "SMART: Groq 120B": {
       "main": [
         [
           {
-            "node": "Format Success",
+            "node": "Normalize Success",
             "type": "main",
             "index": 0
           }
@@ -1931,7 +1829,7 @@
         ],
         [
           {
-            "node": "Format Failure",
+            "node": "Normalize Failure",
             "type": "main",
             "index": 0
           }
@@ -1942,14 +1840,14 @@
       "main": [
         [
           {
-            "node": "Format Success",
+            "node": "Normalize Success",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Format Failure",
+            "node": "Normalize Failure",
             "type": "main",
             "index": 0
           }
@@ -1978,7 +1876,7 @@
       "main": [
         [
           {
-            "node": "Format Success",
+            "node": "Normalize Success",
             "type": "main",
             "index": 0
           }
@@ -2003,7 +1901,7 @@
         ],
         [
           {
-            "node": "Format Failure",
+            "node": "Normalize Failure",
             "type": "main",
             "index": 0
           }
@@ -2014,14 +1912,14 @@
       "main": [
         [
           {
-            "node": "Format Success",
+            "node": "Normalize Success",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Format Failure",
+            "node": "Normalize Failure",
             "type": "main",
             "index": 0
           }
@@ -2038,7 +1936,7 @@
     "saveDataSuccessExecution": "all"
   },
   "active": false,
-  "versionId": "00000000-0000-4000-8000-00000000c101",
+  "versionId": "00000000-0000-4000-8000-00000000c103",
   "meta": {
     "templateCredsSetupCompleted": false
   },
