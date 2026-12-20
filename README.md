@@ -1,146 +1,150 @@
-# OCI Osaka Always Free Infrastructure (`oci-infra`)
+# OCI Osaka Always Free Cloud & AI Automation Platform (`oci-infra`)
 
-오라클 클라우드(OCI) 오사카 리전(`ap-osaka-1`)의 **Always Free 한도($0 유지)** 안에서 Terraform(IaC)과 Docker/Coolify 기반 개인 클라우드 허브를 구축·운영하는 프로젝트입니다.
+[![OCI Always Free](https://img.shields.io/badge/OCI-Always%20Free%20(%240%2Fmo)-F80000?style=flat-square&logo=oracle&logoColor=white)](docs/knowledge/free-tier-limits.md)
+[![Terraform](https://img.shields.io/badge/IaC-Terraform-7B42BC?style=flat-square&logo=terraform&logoColor=white)](infra/)
+[![Guardrails](https://img.shields.io/badge/Guardrails-verify.sh%20(FAIL%200)-10B981?style=flat-square)](scripts/verify.sh)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-news.j1hoon.store-4F46E5?style=flat-square)](https://news.j1hoon.store)
 
-모든 인프라 변경은 코드로 관리되며, AI 에이전트(Antigravity)와 협업할 때도 과금·보안 사고·서버 강제 재생성을 원천 차단하도록 자동화된 가드레일(`AGENTS.md` + `scripts/verify.sh`)을 적용합니다.
+오라클 클라우드(OCI) 오사카 리전(`ap-osaka-1`) **Always Free 한도($0/월) 3노드** 위에서 Terraform(IaC), Tailscale 사설망, Coolify/Traefik 리버스 프록시, 무료 티어 멀티 프로바이더 LLM 게이트웨이, 원격 MCP 하이브리드 RAG, 그리고 풀스택 클라우드·IT 브리핑 서비스까지 일관된 보안·비용 가드레일 아래 구축·운영하는 개인 클라우드 인프라 플랫폼입니다.
 
----
-
-## 1. 아키텍처 및 무료 한도 배분
-
-> 공식 한도 근거 및 검증 기준: [`docs/knowledge/free-tier-limits.md`](docs/knowledge/free-tier-limits.md)
-
-### 노드 구성 (총 스토리지 200GB / Zero-Headroom)
-
-| 노드 이름 | Shape | 사양 | 부트 볼륨 (VPU) | 주요 역할 |
-|---|---|---|---|---|
-| `node-main-arm` | `VM.Standard.A1.Flex` | 2 OCPU / 12GB RAM (`arm64`) | 100GB (10) | Coolify, n8n(원격 MCP), Vaultwarden, 웹/API 서비스 |
-| `node-ops-amd1` | `VM.Standard.E2.1.Micro` | 1/8 OCPU / 1GB RAM + 2GB Swap (`amd64`) | 50GB (10) | Tailscale Exit Node(일본 IP VPN), Uptime Kuma 모니터링 |
-| `node-worker-amd2` | `VM.Standard.E2.1.Micro` | 1/8 OCPU / 1GB RAM + 2GB Swap (`amd64`) | 50GB (10) | 봇, 크롤러, 독립 실행 MCP 서버 및 워커 |
-
-### 공통 무료 자원 상한
-
-* **리전:** `ap-osaka-1` 고정 (단일 AD)
-* **블록 스토리지:** Boot + Block 합계 **200GB 엄수** (추가 블록 볼륨, OCI 볼륨 백업 정책, `create_before_destroy` 금지)
-* **오브젝트 스토리지:** 보수적 기준 **Standard 10GB 이내** / 월 API 요청 50,000건 이내 (암호화 백업 + Lifecycle Policy 자동 정리)
-* **아웃바운드 트래픽:** 월 10TB 이내 (Tailscale Exit Node 트래픽 포함)
-* **금지 리소스:** NAT Gateway, Service Gateway, Bastion, OCI Load Balancer, 추가 Public IP, VPU > 10
-* **예산 알림:** OCI 콘솔에 `free-tier-alert`가 이미 활성 상태이므로 `budget.tf`는 기본 비활성화(`var.create_budget = false`)로 유지
+* **Live Demo (Step C-3 `cloud-news`):** [https://news.j1hoon.store](https://news.j1hoon.store) — 13개 클라우드·보안·테크 피드 자동 수집, 무료 티어 LLM 한국어 브리핑, 릴리스·보안 타임라인 대시보드 (`FastAPI + SQLite + React/Vite/shadcn/ui`, 저사양 워커 노드 실측 `~49MiB`)
 
 ---
 
-## 2. 디렉터리 구조
+## 1. 전체 아키텍처
+
+```mermaid
+flowchart TB
+  User["User / Browser / Antigravity MCP Client"]
+  CF["Cloudflare DNS & Proxy<br/>(Full strict SSL · ACME Rule · Rate Limit)"]
+
+  subgraph ARM["node-main-arm (A1.Flex · 2 OCPU · 12GB RAM · 100GB · arm64)"]
+    Proxy["coolify-proxy (Traefik v3.8)<br/>Let's Encrypt HTTP-01 · Dynamic File Provider"]
+    Coolify["Coolify 4.7.10<br/>(Tailscale Only :8000)"]
+    Vault["Vaultwarden 1.37.5<br/>vault.j1hoon.store (512m)"]
+    N8N["n8n 3.6.2 (1536m)<br/>n8n.j1hoon.store<br/>• Core LLM Gateway (4-Provider / 4-Lane)<br/>• Remote MCP Server (5 Tools, Bearer Auth)<br/>• AI Notification Hub & LLM JSON Webhook"]
+    PG["coolify-db (PostgreSQL 15)<br/>Dedicated knowledge DB<br/>(JSONB Embedding Hybrid RAG)"]
+  end
+
+  subgraph WORKER["node-worker-amd2 (E2.1.Micro · 1/8 OCPU · 1GB+2GB Swap · 50GB · amd64)"]
+    News["cloud-news (FastAPI + SQLite + React SPA)<br/>Tailscale-Only :8080 · 256m cap (~49MiB)<br/>Track A (6h Releases) · Track B (08:00 KST Top 5)"]
+  end
+
+  subgraph OPS["node-ops-amd1 (E2.1.Micro · 1/8 OCPU · 1GB+2GB Swap · 50GB · amd64)"]
+    TS["Tailscale Exit Node (Osaka VPN)<br/>WireGuard Mesh (UDP 41641)"]
+    Kuma["Uptime Kuma 2.5.13-slim<br/>(Tailscale Only :3001 · 384m)"]
+    Beszel["Beszel Hub 0.21.2<br/>(Tailscale Only :8090 · 192m)<br/>+ 3-Node Agents (:45876, Docker :ro)"]
+  end
+
+  ExtLLM["Free-Tier LLM APIs<br/>(Gemini · Groq · Cloudflare AI · OpenRouter)"]
+  Feeds["13 Verified RSS/Atom Feeds<br/>(GitHub Releases · AWS/GCP/CF · GeekNews · HN)"]
+  Discord["Discord Webhook Alerts<br/>(Briefings · Releases · Disk/Backup)"]
+  OCI["OCI Object Storage<br/>(restic AES-256 Daily Backup · <=10GB)"]
+
+  User -->|HTTPS| CF
+  CF -->|HTTPS 443| Proxy
+  Proxy --> Vault
+  Proxy --> N8N
+  Proxy -->|"Tailscale WireGuard<br/>(Dynamic Route · No Public :8080)"| News
+  N8N --> PG
+  N8N --> ExtLLM
+  Feeds --> News
+  News -->|"/webhook/llm-json"| N8N
+  News --> Discord
+  N8N --> Discord
+  Kuma -.->|"Health & Backup Heartbeat"| ARM
+  Kuma -.->|"Health"| WORKER
+  Beszel -.->|"Metrics over Tailscale"| ARM
+  Beszel -.->|"Metrics over Tailscale"| WORKER
+  ARM -->|"Nightly restic + pg_dumpall"| OCI
+  OPS -->|"Nightly restic"| OCI
+```
+
+---
+
+## 2. 완료된 핵심 시스템 요약 (Phase 0 ~ Phase 5 완료)
+
+| 영역 | 구성 요소 | 핵심 설계 및 운영 수치 |
+|---|---|---|
+| **멀티노드 인프라 & 네트워크/보안** | Terraform (`infra/`), OCI VCN/IGW/Security List, Cloudflare Proxy(`Full strict`), Coolify, Vaultwarden, Tailscale | • 총 자원: **ARM 2 OCPU / 12GB** + **AMD Micro 2대(각 1GB + 2GB Swap)** + **Boot 200GB(100+50+50, Zero-Headroom)**<br>• 전 인스턴스 `prevent_destroy = true` + `ignore_changes(source_id)` 재생성 차단<br>• SSH(22) `admin_cidr` 제한, Coolify(`8000`/`6001`/`6002`)·Kuma(`3001`)·Beszel(`8090`/`45876`)·`cloud-news`(`8080`) **공인 포트 전면 비노출** |
+| **관측성 & 암호화 백업** | Beszel Hub & 3노드 Agent, Uptime Kuma, `restic` AES-256, OCI Object Storage | • 모든 컨테이너 고정 버전 태그(`:latest` 금지), `mem_limit`/`memswap_limit`/`healthcheck`/`json-file` `10m×3` 로그 로테이션 강제<br>• `restic` 일일 암호화 백업(SQLite `.backup` + `pg_dumpall` + Coolify `.env`/SSH 키) + 주간 `prune` + **격리 복원 리허설(`PRAGMA integrity_check=ok`) 검증 완료**<br>• Uptime Kuma Push 백업 하트비트 + 3노드 6시간 주기 디스크 `>=80%` Discord 경보 |
+| **AI 라우팅 & 개인 지식 저장소** | `[Core] LLM Gateway`, `[C1] AI Notification Hub`, `[C2] Remote MCP Server` (`oci-n8n-hub`), `PostgreSQL 15` | • **100% 무료 4-Provider(Gemini · Groq · Cloudflare Workers AI · OpenRouter) / 4-Lane(`FAST`/`LONG`/`SMART`/`EMBED`)** 자동 폴백, 차등 타임아웃(`15s`/`28s`), 제공사별 추론 토큰 소진(`EMPTY_RESPONSE`) 방어<br>• Streamable HTTP(`mcpTrigger` v2.1 + Bearer Auth) 원격 MCP 5종(`research_reference_url` SSRF 방어, `distill_long_context`, `notify_discord`, `save_knowledge`, `search_knowledge`)<br>• 별도 벡터 DB 없이 기존 `coolify-db`(`PostgreSQL 15`) 전용 `knowledge` DB에 **`JSONB` 임베딩(`@cf/baai/bge-m3` 1024차원) + 코사인(0.75)/키워드(0.25) 하이브리드 RAG** 구현 |
+| **`cloud-news` (`news.j1hoon.store`)** | `Python 3.12 + FastAPI + SQLite WAL`, `React + TypeScript + Vite + Tailwind + shadcn/ui` | • 단일 컨테이너 풀스택 앱(`node-worker-amd2` 배치, `256m` 상한 / **실측 `~49MiB`**)<br>• **트랙 A(8개 피드, 6시간 주기):** prerelease 제외, 신규 보안/릴리스만 `/releases/{id}` 발행 + 짧은 Discord 링크 알림<br>• **트랙 B(5개 피드, 매일 08:00 KST):** 저신호(리전 확장·PR) 제거 → n8n `/webhook/llm-json`으로 고신호 5선 큐레이션 → `/briefings/{YYYY-MM-DD}` 발행 + 5줄 Discord 링크<br>• Cold Start `baseline` 과거 폭탄 발송 차단, 공개 읽기 API + Bearer 보호 쓰기 API(`/api/admin/*`) |
+
+---
+
+## 3. 주요 엔지니어링 의사결정 & 트러블슈팅 하이라이트
+
+* **저사양 노드(`952MiB` RAM) 멀티스테이지 빌드 OOM 회피 & 경량 런타임:** `node-worker-amd2`(`E2.1.Micro`)에서 React/Vite 빌드가 OOM으로 중단되지 않도록 2GB Swap 선행 구성과 `Dockerfile` Stage 1 `NODE_OPTIONS="--max-old-space-size=512"`를 적용해 **피크 RAM `566MiB` / Swap `214MiB`로 OOM 0회 빌드**를 달성했고, 런타임은 비루트 `uvicorn --workers 1` 단일 프로세스로 **`~49MiB`**(`256MiB` 상한 대비 19%)를 유지합니다.
+* **공인 포트 무개방 멀티노드 프록시 연동:** `cloud-news`를 워커 노드의 Tailscale 사설망 IP(`:8080`)에만 바인딩하고 `node-main-arm` 기존 `coolify-proxy`(Traefik v3.8)의 동적 파일 프로바이더(`--providers.file.watch=true`)로 라우팅해, 추가 터널 컨테이너나 OCI Security List 포트 개방 없이 `Let's Encrypt` + Cloudflare `Full (strict)` HTTPS를 무중단 개통했습니다.
+* **추가 벡터 DB 없는 경량 하이브리드 RAG 설계:** `pgvector`가 없는 기존 `coolify-db`(`postgres:15-alpine`)를 교체하거나 별도 벡터 DB 컨테이너를 띄우지 않고, 전용 `knowledge` DB·최소 권한 역할(`knowledge_app`) + `JSONB` 임베딩 벡터 기반 코사인/키워드 하이브리드 검색으로 메모리 오버헤드 0 및 기존 일일 `pg_dumpall` 암호화 백업 자동 포함을 달성했습니다.
+* **로그 민감 경로 차단 및 Docker Compose `.env` `$` 변수 치환 해결:** E2E 점검 중 `httpx` 기본 `INFO` 로거가 컨테이너 stdout에 Discord Webhook 경로를 남기는 문제를 포착해 로거 레벨을 `WARNING`으로 상향(`DISCORD_WEBHOOK_URL_IN_LOGS=0`)했고, Docker Compose v2가 `.env` 내 따옴표 없는 `$` 문자열을 환경변수로 치환해 n8n Webhook `403`을 유발한 원인을 진단·해결(작은따옴표 리터럴 고정 + 신규 내부 시크릿 `openssl rand -hex 32` 표준화)한 뒤 `oci-n8n-hub` 트러블슈팅 카드로 자산화했습니다.
+* **IaC·에이전트 협업용 자동 정적 가드레일 (`scripts/verify.sh`):** 금지 유료 리소스, 허용 외 Shape, `VPU > 10`, `ignore_changes` 누락, 관리 포트/SSH 전체 공개, 시크릿 패턴, LF 줄바꿈, Compose `mem_limit`/고정 태그, Terraform Plan JSON 자원 합계 및 `destroy/replace` 0건을 단일 명령(`make verify`)으로 검증합니다.
+
+---
+
+## 4. 저장소 구조 및 문서 인덱스
 
 ```text
 .
-├── README.md                    # 프로젝트 개요, 아키텍처, 실행 가이드 (본 문서)
-├── AGENTS.md                    # AI 에이전트(Antigravity) 하네스 및 절대 제약 규칙
-├── Makefile                     # 표준 실행 명령어 (verify, fmt, init, plan, apply)
-├── .gitignore / .gitattributes  # 시크릿·상태 파일 제외 / LF 줄바꿈 강제
-├── docs/
-│   ├── STATUS.md                # 현재 Phase, 배포 서비스, 자원 여유분 현황판
-│   ├── architecture.md          # 네트워크·포트·서브도메인 매핑 및 변경 이력
-│   ├── decisions/               # ADR (아키텍처 의사결정 기록)
-│   ├── knowledge/               # OCI 도메인 노하우 및 무료 한도 기준
-│   │   ├── free-tier-limits.md
-│   │   └── oci-gotchas.md
-│   └── runbooks/                # 서비스별 설치·복구 절차서 (coolify, n8n-mcp, tailscale, restore)
-├── infra/                       # OCI Terraform 코드 (Phase 1)
-│   ├── providers.tf             # Terraform 및 OCI Provider 버전 고정
-│   ├── variables.tf             # 한도 validation 및 check 블록 포함
-│   ├── terraform.tfvars.example # 입력 변수 템플릿 (실제 값은 terraform.tfvars에 로컬 보관)
-│   ├── network.tf               # VCN, IGW, Route Table, Security Lists
-│   ├── compute.tf               # ARM 1대 + AMD Micro 2대 (lifecycle 보호 포함)
-│   ├── storage_backup.tf        # 백업용 Object Storage Bucket + Lifecycle Policy
-│   ├── budget.tf                # 선택적 $1 예산 알림 (기본 create_budget = false)
-│   ├── outputs.tf               # Public IP 및 SSH 접속 명령어 출력
-│   └── scripts/                 # ARM Out of Capacity 대응 재시도 스크립트 (sh / ps1)
-├── scripts/
-│   ├── verify.sh                # 정적 가드레일 + Plan JSON 수치·파괴 자동 검사기
-│   ├── bootstrap_arm.sh         # ARM 노드 초기화 (Coolify 사전 요건 반영)
-│   ├── bootstrap_amd.sh         # AMD Micro 초기화 (2GB Swap 선행 + Docker)
-│   ├── setup_tailscale_exit.sh  # 오사카 VPN Exit Node 설정
-│   └── backup_to_oci.sh         # 일일 암호화 백업 및 알림 크론잡
-└── stacks/                      # Coolify 외부 독립 Docker Compose 스택
-    ├── ops-amd1/                # Uptime Kuma 등 운영 스택
-    └── worker-amd2/             # 봇, 크롤러, 독립 MCP 서버 스택
+├── README.md                        # 프로젝트 개요, 아키텍처, 하이라이트 (본 문서)
+├── AGENTS.md                        # AI 에이전트 하네스, 하드 가드레일, 승인 게이트, RAG 규칙
+├── Makefile                         # 표준 명령어 (verify, verify-strict, fmt, init, plan, apply)
+├── apps/
+│   └── cloud-news/                  # Step C-3 풀스택 앱 (FastAPI + SQLite + React/Vite/shadcn/ui)
+├── infra/                           # Phase 1 OCI Terraform IaC + SQL 스키마 + ARM 재시도 스크립트
+│   ├── *.tf                         # network, compute, storage_backup, budget, providers, variables
+│   ├── sql/knowledge_init.sql       # Step C-2.5 개인 RAG PostgreSQL 스키마
+│   └── scripts/retry_apply.{sh,ps1} # ARM Out of Host Capacity 대응 지터 재시도
+├── stacks/                          # 노드별 Docker Compose 운영 스택 (고정 태그·mem_limit·healthcheck)
+│   ├── main-arm/                    # n8n, vaultwarden, beszel-agent
+│   ├── ops-amd1/                    # uptime-kuma, beszel hub + agent
+│   └── worker-amd2/                 # beszel-agent
+├── workflows/n8n/                   # Step C-1 ~ C-3 n8n 워크플로 Import 템플릿 6종 & 가이드
+├── scripts/                         # verify.sh(가드레일), bootstrap_{arm,amd}.sh, tailscale, backup_to_oci.sh
+└── docs/
+    ├── STATUS.md                    # 노드별 자원 현황, 배포 서비스, 백업 및 전체 Work Log
+    ├── architecture.md              # 네트워크 토폴로지, 포트·도메인 매핑, AI 허브 설계
+    ├── decisions/                   # ADR (0001-account-tier.md: PAYG 계정 및 과금 통제 기준)
+    ├── knowledge/                   # free-tier-limits.md, oci-gotchas.md
+    └── runbooks/                    # coolify, tailscale, n8n-mcp, cloud-news, restore, tfstate-recovery
 ```
 
----
-
-## 3. 사전 준비 (로컬 환경)
-
-### 필수 도구
-* **Terraform**, **jq**, **GNU Make**, **Git Bash**
-  ```powershell
-  # Windows (PowerShell)
-  winget install --id Hashicorp.Terraform -e
-  winget install --id jqlang.jq -e
-  winget install --id GnuWin32.Make -e
-  ```
-* `make` 없이도 `bash scripts/verify.sh [--strict] [--no-docker] [--plan infra/tfplan.json]`으로 동일하게 검증할 수 있습니다.
-
-### 인증 키 및 외부 계정 (프로젝트 폴더 외부 보관)
-* **OCI API 개인키 (`.pem`):** `~/.oci/` 경로에 보관 (Tenancy OCID, User OCID, Fingerprint 확인)
-* **SSH 키 쌍 (`ed25519`):** `~/.ssh/oci_id_ed25519(.pub)`
-* **Tailscale 계정:** 오사카 VPN Exit Node 및 내부망 관리 접속용
-* **도메인 / Cloudflare DNS (선택):** Coolify 자동 HTTPS 및 n8n 원격 MCP 엔드포인트용
+### 빠른 문서 바로가기
+* **현황 및 설계:** [`docs/STATUS.md`](docs/STATUS.md) · [`docs/architecture.md`](docs/architecture.md) · [`docs/decisions/0001-account-tier.md`](docs/decisions/0001-account-tier.md)
+* **운영 런북:** [`cloud-news.md`](docs/runbooks/cloud-news.md) · [`n8n-mcp.md`](docs/runbooks/n8n-mcp.md) · [`coolify.md`](docs/runbooks/coolify.md) · [`tailscale.md`](docs/runbooks/tailscale.md) · [`restore.md`](docs/runbooks/restore.md) · [`tfstate-recovery.md`](docs/runbooks/tfstate-recovery.md)
+* **자동화 워크플로 & 가드레일:** [`workflows/n8n/README.md`](workflows/n8n/README.md) · [`scripts/verify.sh`](scripts/verify.sh) · [`AGENTS.md`](AGENTS.md)
 
 ---
 
-## 4. 표준 작업 흐름 및 명령어
+## 5. 표준 검증 및 IaC 실행 흐름
 
-모든 인프라 변경은 **검증(`verify`) → 계획(`plan`) → 사람 승인 → 적용(`apply`)** 순서를 따릅니다.
+모든 인프라·스택·문서 변경은 **정적 검증(`verify`) → 계획(`plan`) → 승인 → 적용(`apply`)** 순서를 따릅니다. 민감 파일(`*.tfvars`, `*.tfstate*`, `*.pem`, `*.key`, `.env`, `tfplan*`)은 `.gitignore`와 `scripts/verify.sh`로 커밋을 원천 차단합니다.
 
 ```bash
-# 1. 정적 가드레일 검사 (한도, 금지 리소스, 시크릿, LF 줄바꿈, 문법)
+# 1. 정적 가드레일 전체 검사 (한도·금지 리소스·시크릿·LF·Compose 규칙·Plan 파괴 검사)
 make verify
+# (make 미설치 환경)
+bash scripts/verify.sh
 
-# 2. Terraform 포맷 및 초기화
+# 2. Terraform 포맷 · 초기화 · 실행 계획 + Plan JSON 한도/파괴 검사
 make fmt
 make init
-
-# 3. 실행 계획 생성 + Plan JSON 한도 합계·파괴(destroy/replace) 자동 검사
 make plan
 
-# 4. [승인 게이트] destroy/replace 0건 및 한도 통과 확인 후 실제 적용
+# 3. [사람 승인 게이트] destroy/replace 0건 및 무료 한도 통과 확인 후 적용
 make apply
 ```
 
-### 초기 배포 시 로컬 변수 설정
-1. `infra/terraform.tfvars.example`을 `infra/terraform.tfvars`로 복사합니다.
-2. OCI OCID, Fingerprint, `.pem` 경로, SSH 공개키, 현재 공인 IP(`/32`)를 입력합니다.
-3. `*.tfvars`, `*.tfstate*`, `*.pem`, `.env`, `tfplan*` 파일은 `.gitignore`로 커밋이 차단되며, AI 에이전트도 내용을 읽거나 출력하지 않습니다.
-
 ---
 
-## 5. 핵심 운영·보안 원칙
+## 6. 구축 로드맵 현황
 
-* **인스턴스 재생성 방지:** 모든 `oci_core_instance`에 `prevent_destroy = true`와 `ignore_changes(source_details[0].source_id, metadata["user_data"], defined_tags, freeform_tags)`를 적용해 OS 패치 이미지 배포로 인한 서버 초기화를 차단합니다.
-* **단일 방화벽 운영:** 호스트 OS에서 `UFW`를 켜지 않고 OCI Security List를 단일 방화벽으로 운영합니다. Ubuntu 기본 `iptables`의 `REJECT` 규칙만 안전하게 제거합니다.
-* **관리 포트 비노출:** SSH(22)는 `var.admin_cidr`(Tailscale 개통 후 내부망 전환)로 제한하며, Coolify 관리 포트(`8000`, `6001`, `6002`)는 `0.0.0.0/0`에 절대 개방하지 않습니다.
-* **컨테이너 위생:** Docker 이미지는 `:latest` 태그를 금지하고 버전을 고정하며, 모든 컨테이너에 `mem_limit`, `restart`, `healthcheck`, 로그 로테이션을 적용합니다.
-* **재해 복구 전제:** OCI 무료 계정의 유휴 회수(Idle Reclamation) 가능성에 대비해 `/data/coolify`, 앱 데이터, 암호화된 `terraform.tfstate`를 매일 Object Storage로 암호화 백업하고 암호화 키는 오프라인으로 별도 보관합니다.
-
----
-
-## 6. 구축 로드맵
-
-| Phase | 목표 | 완료 기준 (Exit Criteria) |
-|---|---|---|
-| **Phase 0** | 저장소 골격·가드레일 | `make verify` 통과, `.gitignore`/`.gitattributes`/`Makefile`/`docs/STATUS.md` 준비 |
-| **Phase 1** | Terraform 인프라 | `make plan` 한도 통과·destroy 0건, 승인 후 apply 성공, 3노드 SSH 접속 확인 |
-| **Phase 2** | 노드 부트스트랩 | Swap·Docker·iptables 정리·fail2ban 완료, Tailscale 연결, 재부팅 후 정상 |
-| **Phase 3** | Coolify·핵심 서비스 | HTTPS 도메인 연결, 8000 외부 비노출, n8n/MCP 및 서비스 healthcheck 통과 |
-| **Phase 4** | 백업·모니터링 | 일일 암호화 백업 성공 + **복원 리허설 1회 성공**, 하트비트·장애 알림 동작 |
-| **Phase 5** | 점진적 고도화 | `docs/STATUS.md` 기준 자원 여유분 계산 후 신규 서비스·워크로드 추가 |
-
----
-
-## 7. 주요 문서
-
-* [`AGENTS.md`](AGENTS.md) — 에이전트 운영 규칙, 승인 게이트, 검증 루프
-* [`docs/STATUS.md`](docs/STATUS.md) — 현재 진행 단계, 노드별 자원 사용량, 배포 서비스 목록
-* [`docs/architecture.md`](docs/architecture.md) — 네트워크 토폴로지, 포트·서브도메인 매핑
-* [`docs/knowledge/free-tier-limits.md`](docs/knowledge/free-tier-limits.md) — OCI Always Free 공식 한도 및 Terraform 검증 코드
-* [`docs/knowledge/oci-gotchas.md`](docs/knowledge/oci-gotchas.md) — OCI Ubuntu 방화벽, Out of Capacity, Coolify, 백업 실전 주의사항
+| Phase | 목표 | 상태 | 핵심 산출물 |
+|---|---|---|---|
+| **Phase 0** | 저장소 골격 · 가드레일 | 완료 | `AGENTS.md`, `scripts/verify.sh`, `Makefile`, `.gitignore`/`.gitattributes` |
+| **Phase 1** | OCI Terraform 3노드 인프라 | 완료 | VCN/IGW/Security List, 3노드(200GB), Object Storage 백업 버킷 + Lifecycle |
+| **Phase 2** | OS 보안 · Tailscale 메시 | 완료 | SSH 키 전용, `fail2ban`, `iptables` 정리, 2GB Swap, 오사카 Exit Node |
+| **Phase 3** | Coolify · 핵심 서비스 HTTPS | 완료 | Coolify(`4.7.10`), `n8n`(`3.6.2`), `Vaultwarden`(`1.37.5`), Uptime Kuma |
+| **Phase 4** | 암호화 백업 · 복원 리허설 · 하드닝 | 완료 | `restic` 일일 백업·주간 `prune`, 격리 복원 리허설(`ok`), 보안 감사·하드닝 |
+| **Phase 5** | Cloudflare · 관측성 · AI/MCP · 앱 | 완료 | Cloudflare Proxy(Step A), Beszel(Step B), 4-Provider LLM Gateway(C-1), 원격 MCP 5종 + 하이브리드 RAG(C-2/C-2.5), `news.j1hoon.store`(C-3) |
