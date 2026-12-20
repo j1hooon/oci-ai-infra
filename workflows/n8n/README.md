@@ -12,7 +12,8 @@
 | [`core-llm-gateway.json`](core-llm-gateway.json) | `[Core] LLM Gateway` | 공용 서브 워크플로(총 40노드: 기능 34 + 스티키노트 6). 4-Provider 4-Lane(`FAST`/`LONG`/`SMART`/`EMBED`) 라우팅, 차등 타임아웃·레인별 `temperature`·제공사별 추론 토큰 방어·앞뒤 6,000자 보존 절삭·단일 `Normalize Success` 정제/JSON 복구 |
 | [`c1-ai-notification-hub.json`](c1-ai-notification-hub.json) | `[C1] AI Notification Hub` | 외부 Webhook(`POST /webhook/ai-hub`, Header Auth, `Respond Immediately`) 수신 → `<script>`/`<style>` 선제거 기반 안전 HTML 정제 → `[Core] LLM Gateway` 호출 → Discord 2,000자 분할 전송 및 전 제공사 실패 시 원문 1,800자 안전 폴백 |
 | [`c2-mcp-tool-runner.json`](c2-mcp-tool-runner.json) | `[C2] MCP Tool Runner` | Step C-2 보조 서브 워크플로(총 23노드: 기능 19 + 스티키노트 4). 3개 MCP 도구(`research_reference_url`, `distill_long_context`, `notify_discord`) 실행, SSRF·리다이렉트·바이트 상한 방어 및 `[Core] LLM Gateway` / `[C1] AI Notification Hub` 연동 |
-| [`c2-remote-mcp-server.json`](c2-remote-mcp-server.json) | `[C2] Remote MCP Server` | Step C-2 원격 MCP 서버(총 6노드: 기능 4 + 스티키노트 2). `MCP Server Trigger` v2.1 (**Streamable HTTP**, `https://n8n.j1hoon.store/mcp/oci-hub`, **Bearer Auth 필수**) + `ToolWorkflow` v2.2 3종 연결 |
+| [`c2-remote-mcp-server.json`](c2-remote-mcp-server.json) | `[C2] Remote MCP Server` | Step C-2 / C-2.5 원격 MCP 서버(총 8노드: 기능 6 + 스티키노트 2). `MCP Server Trigger` v2.1 (**Streamable HTTP**, `https://n8n.j1hoon.store/mcp/oci-hub`, **Bearer Auth 필수**) + `ToolWorkflow` v2.2 5종 연결 |
+| [`c2-knowledge-runner.json`](c2-knowledge-runner.json) | `[C2] Knowledge Runner` | Step C-2.5 개인 RAG 서브 워크플로(총 22노드: 기능 19 + 스티키노트 3). `Define using fields below` 8개 `any` 필드, 시크릿 필터·청킹·`EMBED`·Postgres CTE Upsert(`save_knowledge`) 및 코사인+키워드 하이브리드 검색(`search_knowledge`) |
 
 ### 4-Lane 라우팅 · 타임아웃 · 온도 · 추론 토큰 방어 (`Config & Normalize` 중앙 관리)
 
@@ -269,3 +270,29 @@ Windows 로컬 `%USERPROFILE%\.gemini\config\mcp_config.json`의 `mcpServers`에
   }
 }
 ```
+
+---
+
+## 8. Step C-2.5 — 개인 지식 저장소 RAG (`save_knowledge`, `search_knowledge`)
+
+별도 벡터 DB 컨테이너를 추가하지 않고 `node-main-arm`의 기존 `coolify-db` (`postgres:15-alpine`, `pgvector` 미설치) 안에 전용 DB(`knowledge`)와 최소 권한 역할(`knowledge_app`)을 분리하여 **JSONB 임베딩 벡터 + 하이브리드(코사인 0.75 + 키워드 0.25) 검색**을 구성한다. 기존 `coolify-db`의 일일 `pg_dumpall` 암호화 `restic` 백업에도 자동 포함된다.
+
+### 추가 노출 MCP Tool 2종 (`ToolWorkflow` v2.2 → `[C2] Knowledge Runner`)
+
+| MCP Tool 이름 | 파라미터 (`$fromAI`) | 동작 및 안전장치 |
+|---|---|---|
+| `save_knowledge` | `doc_key`, `title`, `content`, `category?`, `tags?` | `content` 24,000자 상한 + **시크릿/키/Bearer/Webhook 패턴 차단(`SECRET_DETECTED`)** → 스마트 청킹(1,200자, 150 overlap, 최대 8청크) → `knowledge_docs` 원자적 CTE Upsert 및 초과 구청크 정리 → `[Core] LLM Gateway` (`EMBED`, `mode: each`) → `knowledge_chunks` Upsert |
+| `search_knowledge` | `query`, `category?`, `tags?`, `top_k?` (1~10, 기본 5) | 시크릿 패턴 검사 → `[Core] LLM Gateway` (`EMBED`) → Postgres 최근 500청크 조회(`alwaysOutputData: true`) → **모델·차원 일치 시 코사인(0.75)+키워드(0.25) 하이브리드 랭킹**, 임베딩 폴백(`bge-m3` 1024차원 vs `gemini-embedding-001` 3072차원) 불일치 또는 EMBED 장애 시에도 키워드 검색으로 안전 폴백 |
+
+### 적용 및 Import 순서
+1. **DB·역할 초기화 (`node-main-arm`):** [`infra/sql/knowledge_init.sql`](../../infra/sql/knowledge_init.sql) 상단의 1회 부트스트랩 명령으로 `knowledge_app` 역할과 `knowledge` DB를 생성한 뒤 `knowledge_init.sql`을 적용한다.
+2. **내부 Docker 네트워크 연결 (Coolify UI):** 현재 `coolify-db`는 `coolify` 네트워크(`172.20.1.3`), `n8n`은 자체 스택 네트워크(`172.20.3.2`)에 분리되어 있다. Coolify UI에서 `n8n` 리소스 → **Settings → Connect To Predefined Network** 활성화 후 재배포하면 공인 포트 노출 없이 `coolify-db:5432`에 내부 접속된다.
+3. **n8n PostgreSQL Credential 생성:** `Credentials` → `+ Add Credential` → `Postgres`:
+   * 이름: `OCI Knowledge Postgres (knowledge_app)`
+   * Host: `coolify-db`, Port: `5432`, Database: `knowledge`, User: `knowledge_app`, Password: `<생성한 랜덤 비밀번호>`, SSL: `Disable`
+4. **`c2-knowledge-runner.json` 먼저 Import & Publish:**
+   * 3개 Postgres 노드에 `OCI Knowledge Postgres (knowledge_app)` 연결.
+   * `Embed Chunks (LLM Gateway)`와 `Embed Query (LLM Gateway)`에 `[Core] LLM Gateway` 연결.
+   * **Save & Publish** 후 워크플로 ID 메모 (`Manual Trigger` 1회 테스트 권장).
+5. **`c2-remote-mcp-server.json` 업데이트 & Publish:**
+   * `save_knowledge`·`search_knowledge` 2개 Tool 노드에 `[C2] Knowledge Runner` 연결(`workflowInputs`의 `$fromAI(...)` 유지), 기존 3개 Tool과 Bearer Credential 확인 → **Save & Publish** → Antigravity에서 `oci-n8n-hub` **Restart/Refresh**.

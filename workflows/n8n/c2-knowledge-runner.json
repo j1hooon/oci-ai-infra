@@ -1,0 +1,739 @@
+{
+  "name": "[C2] Knowledge Runner",
+  "nodes": [
+    {
+      "id": "note-kr-entry",
+      "name": "Note: Knowledge Runner Entry",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -900,
+        -40
+      ],
+      "parameters": {
+        "content": "## [C2] Knowledge Runner (Step C-2.5 Personal RAG)\n- Trigger uses `Define using fields below` (8 `any` fields) to prevent n8n 3.6.2 `refreshStaleSchemaOnOpen` schema wipe\n- Routes `save_knowledge` and `search_knowledge`\n- Stores JSONB vectors in existing `coolify-db` (`knowledge` DB, role `knowledge_app`) — zero extra containers\n- Privacy Guard: blocks secrets/keys/tokens BEFORE calling external EMBED or DB",
+        "height": 520,
+        "width": 960,
+        "color": 7
+      }
+    },
+    {
+      "id": "note-kr-save",
+      "name": "Note: save_knowledge",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        120,
+        -340
+      ],
+      "parameters": {
+        "content": "## 1) save_knowledge (Idempotent Upsert + Secret Filter + Chunking + EMBED)\nMax 24K chars -> Secret filter -> Smart chunking (1,200 chars, overlap 150, max 8 chunks) -> Atomic CTE Doc Upsert & Stale Chunk Prune -> `[Core] LLM Gateway` (`EMBED`, `mode: each`) -> Postgres Chunk Upsert",
+        "height": 320,
+        "width": 2020,
+        "color": 4
+      }
+    },
+    {
+      "id": "note-kr-search",
+      "name": "Note: search_knowledge",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        120,
+        140
+      ],
+      "parameters": {
+        "content": "## 2) search_knowledge (Hybrid Cosine + Keyword Search)\nSecret filter -> `[Core] LLM Gateway` (`EMBED`) -> Fetch top 500 candidate chunks (`alwaysOutputData: true`) -> Model/Dim-safe Cosine (0.75) + Weighted Korean/English Keyword (0.25) -> Top `top_k` (falls back gracefully to keyword-only if EMBED fails or model differs)",
+        "height": 320,
+        "width": 1360,
+        "color": 5
+      }
+    },
+    {
+      "id": "kr-exec-trigger",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -620,
+        120
+      ],
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "action",
+              "type": "any"
+            },
+            {
+              "name": "doc_key",
+              "type": "any"
+            },
+            {
+              "name": "title",
+              "type": "any"
+            },
+            {
+              "name": "content",
+              "type": "any"
+            },
+            {
+              "name": "category",
+              "type": "any"
+            },
+            {
+              "name": "tags",
+              "type": "any"
+            },
+            {
+              "name": "query",
+              "type": "any"
+            },
+            {
+              "name": "top_k",
+              "type": "any"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "kr-manual-trigger",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -840,
+        340
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "kr-sample",
+      "name": "Sample Knowledge Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -620,
+        340
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Unit test payload for Manual Trigger.\n// Change action to \"search_knowledge\" (with query) to test hybrid search.\nreturn [\n  {\n    json: {\n      action: 'save_knowledge',\n      doc_key: 'oci/osaka-architecture-summary',\n      title: 'OCI 오사카 Always Free 3노드 운영 요약',\n      category: 'architecture',\n      tags: 'oci,n8n,tailscale,coolify',\n      content: 'node-main-arm(2 OCPU, 12GB RAM, 100GB)은 Coolify, n8n 3.6.2, Vaultwarden을 운영합니다. node-ops-amd1은 Tailscale Exit Node, Uptime Kuma, Beszel Hub를 담당하며, node-worker-amd2는 향후 크롤러 전용 노드입니다. 백업은 restic 암호화 스냅샷을 OCI Object Storage로 일 1회 저장합니다.',\n    },\n  },\n];"
+      }
+    },
+    {
+      "id": "kr-norm",
+      "name": "Normalize Knowledge Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -380,
+        220
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Normalize incoming arguments for save_knowledge / search_knowledge.\nconst raw = $input.first()?.json ?? {};\nconst action = String(raw.action || '').trim();\n\nfunction normalizeTags(input) {\n  let list = [];\n  if (Array.isArray(input)) {\n    list = input;\n  } else if (typeof input === 'string') {\n    const trimmed = input.trim();\n    if (trimmed.startsWith('[')) {\n      try {\n        const parsed = JSON.parse(trimmed);\n        if (Array.isArray(parsed)) list = parsed;\n      } catch (e) {\n        list = trimmed.split(',');\n      }\n    } else if (trimmed.length > 0) {\n      list = trimmed.split(',');\n    }\n  }\n  const seen = new Set();\n  const out = [];\n  for (const t of list) {\n    const clean = String(t ?? '').trim().toLowerCase().replace(/\\s+/g, '-').slice(0, 40);\n    if (clean && !seen.has(clean)) {\n      seen.add(clean);\n      out.push(clean);\n      if (out.length >= 12) break;\n    }\n  }\n  return out;\n}\n\nreturn [\n  {\n    json: {\n      action,\n      doc_key: typeof raw.doc_key === 'string' ? raw.doc_key.trim() : '',\n      title: typeof raw.title === 'string' ? raw.title.trim() : '',\n      content: typeof raw.content === 'string' ? raw.content : String(raw.content ?? ''),\n      category: typeof raw.category === 'string' ? raw.category.trim().toLowerCase() : '',\n      tags: normalizeTags(raw.tags),\n      query: typeof raw.query === 'string' ? raw.query.trim() : '',\n      top_k: raw.top_k,\n    },\n  },\n];"
+      }
+    },
+    {
+      "id": "kr-switch",
+      "name": "Route by Action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        -120,
+        220
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "kact-save_knowledge",
+                    "leftValue": "={{ $('Normalize Knowledge Input').first().json.action }}",
+                    "rightValue": "save_knowledge",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "save_knowledge"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "kact-search_knowledge",
+                    "leftValue": "={{ $('Normalize Knowledge Input').first().json.action }}",
+                    "rightValue": "search_knowledge",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "search_knowledge"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      }
+    },
+    {
+      "id": "kr-save-prep",
+      "name": "Validate, Filter Secrets & Chunk",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        180,
+        -180
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "function detectSensitiveSecret(text) {\n  const s = String(text || '');\n  const rules = [\n    { name: 'PEM private key', re: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },\n    { name: 'Bearer token', re: /\\bBearer\\s+[A-Za-z0-9._~+/-]{20,}/i },\n    { name: 'OCI OCID', re: /ocid1\\.(?:tenancy|user|compartment|instance)\\.oc1\\.[a-z0-9-]*\\.[a-z0-9]{20,}/i },\n    { name: 'Tailscale auth/api key', re: /tskey-(?:auth|api)-[A-Za-z0-9]{10,}/ },\n    { name: 'OpenRouter API key', re: /\\bsk-or-v1-[A-Za-z0-9]{20,}/ },\n    { name: 'OpenAI/Anthropic-style secret key', re: /\\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{24,}/ },\n    { name: 'Groq API key', re: /\\bgsk_[A-Za-z0-9]{20,}/ },\n    { name: 'Google/Gemini API key', re: /\\bAIza[0-9A-Za-z_-]{30,}/ },\n    { name: 'GitHub PAT', re: /\\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/ },\n    { name: 'AWS Access Key', re: /\\bAKIA[0-9A-Z]{16}\\b/ },\n    { name: 'Discord Webhook URL', re: /https?:\\/\\/(?:ptb\\.|canary\\.)?discord(?:app)?\\.com\\/api\\/webhooks\\/\\d+\\/[A-Za-z0-9_-]{20,}/i },\n    { name: 'Sensitive env secret assignment', re: /\\b(?:RESTIC_PASSWORD|N8N_ENCRYPTION_KEY|ADMIN_TOKEN|AWS_SECRET_ACCESS_KEY|DB_PASSWORD|MCP_BEARER_TOKEN)\\s*[:=]\\s*['\"]?[^\\s'\"]{8,}/i },\n  ];\n  for (const r of rules) {\n    if (r.re.test(s)) return r.name;\n  }\n  return null;\n}\nconst inp = $('Normalize Knowledge Input').first().json;\n\nfunction reject(reason) {\n  return [{ json: { allowed: false, error: reason } }];\n}\n\nconst docKeyRaw = (inp.doc_key || '').toLowerCase().replace(/[^a-z0-9/_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 120);\nconst title = (inp.title || '').trim().slice(0, 200);\nconst contentRaw = String(inp.content || '').trim();\nconst category = ((inp.category || 'general').replace(/[^a-z0-9_-]+/g, '-').slice(0, 40)) || 'general';\nconst tags = Array.isArray(inp.tags) ? inp.tags : [];\n\nif (!docKeyRaw || docKeyRaw.length < 2) {\n  return reject('INVALID_INPUT: \"doc_key\" must be a non-empty slug (e.g. \"oci/tailscale-exit-node\").');\n}\nif (!title) {\n  return reject('INVALID_INPUT: \"title\" is required.');\n}\nif (!contentRaw) {\n  return reject('INVALID_INPUT: \"content\" is required.');\n}\n\nconst MAX_CONTENT_CHARS = 24000;\nif (contentRaw.length > MAX_CONTENT_CHARS) {\n  return reject(`CONTENT_TOO_LARGE: content length (${contentRaw.length}) exceeds ${MAX_CONTENT_CHARS} chars limit. Split into smaller doc_key entries.`);\n}\n\nconst secretHit = detectSensitiveSecret(`${docKeyRaw}\\n${title}\\n${tags.join(',')}\\n${contentRaw}`);\nif (secretHit) {\n  return reject(`SECRET_DETECTED: Blocked storing sensitive pattern (${secretHit}). Knowledge base is for public/non-sensitive notes only.`);\n}\n\n// Pure-JS FNV-1a content fingerprint (no Node crypto dependency in n8n sandbox)\nfunction fnv1aHex(str) {\n  let h1 = 0x811c9dc5;\n  let h2 = 0x01000193;\n  for (let i = 0; i < str.length; i++) {\n    const ch = str.charCodeAt(i);\n    h1 ^= ch;\n    h1 = Math.imul(h1, 0x01000193);\n    h2 ^= ch + i;\n    h2 = Math.imul(h2, 0x85ebca6b);\n  }\n  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;\n}\n\n// Smart chunking: 1,200 chars, 150 overlap, max 8 chunks (keeps EMBED fast & within 100s timeout)\nconst CHUNK_SIZE = 1200;\nconst CHUNK_OVERLAP = 150;\nconst MAX_CHUNKS = 8;\n\nfunction chunkText(text) {\n  const normalized = text.replace(/\\r\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();\n  if (normalized.length <= CHUNK_SIZE) return [normalized];\n\n  const chunks = [];\n  let start = 0;\n  while (start < normalized.length && chunks.length < MAX_CHUNKS) {\n    let end = Math.min(start + CHUNK_SIZE, normalized.length);\n    if (end < normalized.length) {\n      const slice = normalized.slice(start, end);\n      let cut = slice.lastIndexOf('\\n\\n');\n      if (cut < CHUNK_SIZE * 0.5) cut = slice.lastIndexOf('\\n');\n      if (cut < CHUNK_SIZE * 0.5) cut = slice.lastIndexOf('. ');\n      if (cut < CHUNK_SIZE * 0.5) cut = slice.lastIndexOf(' ');\n      if (cut >= CHUNK_SIZE * 0.5) {\n        end = start + cut + 1;\n      }\n    }\n    const piece = normalized.slice(start, end).trim();\n    if (piece) chunks.push(piece);\n    if (end >= normalized.length) break;\n    start = Math.max(end - CHUNK_OVERLAP, start + 1);\n  }\n  return chunks;\n}\n\nconst chunks = chunkText(contentRaw);\n\nreturn [\n  {\n    json: {\n      allowed: true,\n      doc_key: docKeyRaw,\n      title,\n      category,\n      tags,\n      tags_json: JSON.stringify(tags),\n      source: 'mcp',\n      content_hash: fnv1aHex(`${title}\\n${category}\\n${tags.join(',')}\\n${contentRaw}`),\n      chunk_count: chunks.length,\n      chunks: chunks.map((text, idx) => ({\n        chunk_index: idx,\n        content: text,\n        char_count: text.length,\n      })),\n      error: null,\n    },\n  },\n];"
+      }
+    },
+    {
+      "id": "kr-save-if",
+      "name": "Save Allowed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        420,
+        -180
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-save-allowed",
+              "leftValue": "={{ $json.allowed }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "kr-upsert-doc",
+      "name": "Upsert Doc & Prune Chunks",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        660,
+        -220
+      ],
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_CRED_POSTGRES_KNOWLEDGE",
+          "name": "OCI Knowledge Postgres (knowledge_app)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH upserted AS (\n  INSERT INTO knowledge_docs (doc_key, title, category, tags, source, content_hash, chunk_count, updated_at)\n  VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7::integer, NOW())\n  ON CONFLICT (doc_key) DO UPDATE SET\n    title = EXCLUDED.title,\n    category = EXCLUDED.category,\n    tags = EXCLUDED.tags,\n    source = EXCLUDED.source,\n    content_hash = EXCLUDED.content_hash,\n    chunk_count = EXCLUDED.chunk_count,\n    updated_at = NOW()\n  RETURNING id, doc_key, title, category, tags, chunk_count, updated_at\n),\npruned AS (\n  DELETE FROM knowledge_chunks\n  WHERE doc_id IN (SELECT id FROM upserted)\n    AND chunk_index >= $7::integer\n)\nSELECT id, doc_key, title, category, tags, chunk_count, updated_at FROM upserted;",
+        "options": {
+          "queryReplacement": "={{ [ $json.doc_key, $json.title, $json.category, $json.tags_json, $json.source, $json.content_hash, $json.chunk_count ] }}"
+        }
+      }
+    },
+    {
+      "id": "kr-expand-chunks",
+      "name": "Expand Chunks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        -220
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Emit 1 item per chunk so Execute Workflow (mode: \"each\") embeds each chunk via [Core] LLM Gateway.\nconst prep = $('Validate, Filter Secrets & Chunk').first().json;\nconst docRow = $input.first().json;\nconst docId = Number(docRow.id);\n\nreturn prep.chunks.map((c) => ({\n  json: {\n    lane: 'EMBED',\n    prompt: `${prep.title}\\n\\n${c.content}`,\n    doc_id: docId,\n    doc_key: prep.doc_key,\n    chunk_index: c.chunk_index,\n    content: c.content,\n    char_count: c.char_count,\n  },\n}));"
+      }
+    },
+    {
+      "id": "kr-embed-chunks",
+      "name": "Embed Chunks (LLM Gateway)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1140,
+        -220
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_CORE_LLM_GATEWAY_WORKFLOW_ID",
+          "mode": "id"
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "kr-merge-embeds",
+      "name": "Merge Chunk Embeddings",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1380,
+        -220
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Zip expanded chunks with corresponding [Core] LLM Gateway EMBED outputs.\n// If an individual chunk failed to embed, store NULL vector so keyword search still works.\nconst expanded = $('Expand Chunks').all();\nconst embedded = $input.all();\n\nreturn expanded.map((item, idx) => {\n  const c = item.json;\n  const e = embedded[idx]?.json ?? {};\n  const vec = e.ok && Array.isArray(e.embedding) && e.embedding.length > 0 ? e.embedding : null;\n  return {\n    json: {\n      doc_id: c.doc_id,\n      doc_key: c.doc_key,\n      chunk_index: c.chunk_index,\n      content: c.content,\n      char_count: c.char_count,\n      embedding_json: vec ? JSON.stringify(vec) : null,\n      embedding_provider: vec ? (e.provider || null) : null,\n      embedding_model: vec ? (e.model || null) : null,\n      embedding_dim: vec ? vec.length : 0,\n      embed_ok: Boolean(vec),\n    },\n  };\n});"
+      }
+    },
+    {
+      "id": "kr-upsert-chunks",
+      "name": "Upsert Chunks (Postgres)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        1620,
+        -220
+      ],
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_CRED_POSTGRES_KNOWLEDGE",
+          "name": "OCI Knowledge Postgres (knowledge_app)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO knowledge_chunks (\n  doc_id, doc_key, chunk_index, content, char_count,\n  embedding, embedding_provider, embedding_model, embedding_dim, updated_at\n)\nVALUES ($1::bigint, $2, $3::integer, $4, $5::integer, $6::jsonb, $7, $8, $9::integer, NOW())\nON CONFLICT (doc_id, chunk_index) DO UPDATE SET\n  doc_key = EXCLUDED.doc_key,\n  content = EXCLUDED.content,\n  char_count = EXCLUDED.char_count,\n  embedding = EXCLUDED.embedding,\n  embedding_provider = EXCLUDED.embedding_provider,\n  embedding_model = EXCLUDED.embedding_model,\n  embedding_dim = EXCLUDED.embedding_dim,\n  updated_at = NOW()\nRETURNING chunk_index, embedding_provider, embedding_model, embedding_dim;",
+        "options": {
+          "queryReplacement": "={{ [ $json.doc_id, $json.doc_key, $json.chunk_index, $json.content, $json.char_count, $json.embedding_json, $json.embedding_provider, $json.embedding_model, $json.embedding_dim ] }}"
+        }
+      }
+    },
+    {
+      "id": "kr-format-save",
+      "name": "Format Save Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1860,
+        -220
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const doc = $('Upsert Doc & Prune Chunks').first().json;\nconst savedRows = $input.all().map((i) => i.json);\nconst embeddedRows = savedRows.filter((r) => Number(r.embedding_dim) > 0);\nconst firstEmbed = embeddedRows[0] || {};\n\nreturn [\n  {\n    json: {\n      ok: true,\n      tool: 'save_knowledge',\n      doc_id: Number(doc.id),\n      doc_key: doc.doc_key,\n      title: doc.title,\n      category: doc.category,\n      tags: doc.tags,\n      chunk_count: savedRows.length,\n      embedded_chunks: embeddedRows.length,\n      embedding_provider: firstEmbed.embedding_provider ?? null,\n      embedding_model: firstEmbed.embedding_model ?? null,\n      embedding_dim: Number(firstEmbed.embedding_dim || 0),\n      updated_at: doc.updated_at,\n      error: null,\n    },\n  },\n];"
+      }
+    },
+    {
+      "id": "kr-search-prep",
+      "name": "Prepare Search Query",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        180,
+        280
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "function detectSensitiveSecret(text) {\n  const s = String(text || '');\n  const rules = [\n    { name: 'PEM private key', re: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },\n    { name: 'Bearer token', re: /\\bBearer\\s+[A-Za-z0-9._~+/-]{20,}/i },\n    { name: 'OCI OCID', re: /ocid1\\.(?:tenancy|user|compartment|instance)\\.oc1\\.[a-z0-9-]*\\.[a-z0-9]{20,}/i },\n    { name: 'Tailscale auth/api key', re: /tskey-(?:auth|api)-[A-Za-z0-9]{10,}/ },\n    { name: 'OpenRouter API key', re: /\\bsk-or-v1-[A-Za-z0-9]{20,}/ },\n    { name: 'OpenAI/Anthropic-style secret key', re: /\\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{24,}/ },\n    { name: 'Groq API key', re: /\\bgsk_[A-Za-z0-9]{20,}/ },\n    { name: 'Google/Gemini API key', re: /\\bAIza[0-9A-Za-z_-]{30,}/ },\n    { name: 'GitHub PAT', re: /\\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/ },\n    { name: 'AWS Access Key', re: /\\bAKIA[0-9A-Z]{16}\\b/ },\n    { name: 'Discord Webhook URL', re: /https?:\\/\\/(?:ptb\\.|canary\\.)?discord(?:app)?\\.com\\/api\\/webhooks\\/\\d+\\/[A-Za-z0-9_-]{20,}/i },\n    { name: 'Sensitive env secret assignment', re: /\\b(?:RESTIC_PASSWORD|N8N_ENCRYPTION_KEY|ADMIN_TOKEN|AWS_SECRET_ACCESS_KEY|DB_PASSWORD|MCP_BEARER_TOKEN)\\s*[:=]\\s*['\"]?[^\\s'\"]{8,}/i },\n  ];\n  for (const r of rules) {\n    if (r.re.test(s)) return r.name;\n  }\n  return null;\n}\nconst inp = $('Normalize Knowledge Input').first().json;\nconst query = (inp.query || '').trim().slice(0, 1000);\nconst category = (inp.category || '').replace(/[^a-z0-9_-]+/g, '-').slice(0, 40);\nconst tags = Array.isArray(inp.tags) ? inp.tags : [];\nconst parsedK = Number(inp.top_k);\nconst top_k = Number.isFinite(parsedK) && parsedK >= 1 ? Math.min(Math.floor(parsedK), 10) : 5;\n\nif (!query) {\n  return [{ json: { allowed: false, error: 'INVALID_INPUT: \"query\" is required for search_knowledge.' } }];\n}\n\nconst secretHit = detectSensitiveSecret(query);\nif (secretHit) {\n  return [{ json: { allowed: false, error: `SECRET_DETECTED: Blocked query containing sensitive pattern (${secretHit}).` } }];\n}\n\nreturn [\n  {\n    json: {\n      allowed: true,\n      lane: 'EMBED',\n      prompt: query,\n      query,\n      category,\n      tags,\n      tags_json: JSON.stringify(tags),\n      top_k,\n      error: null,\n    },\n  },\n];"
+      }
+    },
+    {
+      "id": "kr-search-if",
+      "name": "Search Allowed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        420,
+        280
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-search-allowed",
+              "leftValue": "={{ $json.allowed }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "kr-embed-query",
+      "name": "Embed Query (LLM Gateway)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        260
+      ],
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_CORE_LLM_GATEWAY_WORKFLOW_ID",
+          "mode": "id"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "kr-fetch-chunks",
+      "name": "Fetch Candidate Chunks (Postgres)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        920,
+        260
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_CRED_POSTGRES_KNOWLEDGE",
+          "name": "OCI Knowledge Postgres (knowledge_app)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  c.doc_id,\n  d.doc_key,\n  d.title,\n  d.category,\n  d.tags,\n  c.chunk_index,\n  c.content,\n  c.char_count,\n  c.embedding,\n  c.embedding_provider,\n  c.embedding_model,\n  c.embedding_dim,\n  d.updated_at\nFROM knowledge_chunks c\nJOIN knowledge_docs d ON d.id = c.doc_id\nWHERE ($1 = '' OR d.category = $1)\n  AND ($2 = '[]' OR d.tags ?| ARRAY(SELECT jsonb_array_elements_text($2::jsonb)))\nORDER BY d.updated_at DESC, c.chunk_index ASC\nLIMIT 500;",
+        "options": {
+          "queryReplacement": "={{ [ $('Prepare Search Query').first().json.category, $('Prepare Search Query').first().json.tags_json ] }}"
+        }
+      }
+    },
+    {
+      "id": "kr-hybrid-rank",
+      "name": "Hybrid Rank & Format Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        260
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Hybrid Cosine Similarity + Weighted Keyword Ranking (model/dimension mismatch safe).\nconst searchCfg = $('Prepare Search Query').first().json;\nlet embedRes = {};\ntry {\n  embedRes = $('Embed Query (LLM Gateway)').first()?.json ?? {};\n} catch (e) {\n  embedRes = {};\n}\n\nconst queryVec =\n  embedRes.ok && Array.isArray(embedRes.embedding) && embedRes.embedding.length > 0\n    ? embedRes.embedding\n    : null;\nconst queryModel = queryVec ? (embedRes.model || null) : null;\nconst queryProvider = queryVec ? (embedRes.provider || null) : null;\nconst queryDim = queryVec ? queryVec.length : 0;\n\n// Filter out empty placeholder row when alwaysOutputData emits {} on 0 DB rows\nconst rows = $input\n  .all()\n  .map((i) => i.json)\n  .filter((r) => r && typeof r.doc_key === 'string' && r.doc_key.length > 0);\n\nfunction tokenize(text) {\n  const tokens = String(text || '')\n    .toLowerCase()\n    .split(/[^a-z0-9가-힣_-]+/)\n    .filter((t) => t.length >= 2);\n  return Array.from(new Set(tokens));\n}\n\nfunction cosineSimilarity(a, b) {\n  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length || a.length === 0) {\n    return 0;\n  }\n  let dot = 0;\n  let normA = 0;\n  let normB = 0;\n  for (let i = 0; i < a.length; i++) {\n    const va = Number(a[i]) || 0;\n    const vb = Number(b[i]) || 0;\n    dot += va * vb;\n    normA += va * va;\n    normB += vb * vb;\n  }\n  if (normA === 0 || normB === 0) return 0;\n  const raw = dot / (Math.sqrt(normA) * Math.sqrt(normB));\n  return Math.max(0, Math.min(1, raw));\n}\n\nconst queryLower = searchCfg.query.toLowerCase();\nconst queryTokens = tokenize(searchCfg.query);\n\nfunction keywordScore(row) {\n  const titleL = String(row.title || '').toLowerCase();\n  const keyL = String(row.doc_key || '').toLowerCase();\n  const tagsArr = Array.isArray(row.tags) ? row.tags : [];\n  const tagsL = tagsArr.join(' ').toLowerCase();\n  const contentL = String(row.content || '').toLowerCase();\n\n  let rawScore = 0;\n  let maxPossible = 0;\n\n  // Exact phrase bonus\n  if (queryLower.length >= 2) {\n    maxPossible += 2.0;\n    if (titleL.includes(queryLower) || keyL.includes(queryLower)) rawScore += 2.0;\n    else if (contentL.includes(queryLower)) rawScore += 1.2;\n  }\n\n  for (const tok of queryTokens) {\n    maxPossible += 3.0;\n    if (titleL.includes(tok)) rawScore += 1.5;\n    if (keyL.includes(tok) || tagsL.includes(tok)) rawScore += 1.0;\n    if (contentL.includes(tok)) rawScore += 0.8;\n  }\n\n  if (maxPossible === 0) return 0;\n  return Math.min(1, rawScore / maxPossible);\n}\n\nlet vectorMatchCount = 0;\nconst scored = rows.map((row) => {\n  let vec = row.embedding;\n  if (typeof vec === 'string') {\n    try {\n      vec = JSON.parse(vec);\n    } catch (e) {\n      vec = null;\n    }\n  }\n  const canVector =\n    Boolean(queryVec) &&\n    Array.isArray(vec) &&\n    vec.length === queryDim &&\n    row.embedding_model === queryModel;\n\n  const vScore = canVector ? cosineSimilarity(queryVec, vec) : 0;\n  if (canVector) vectorMatchCount++;\n  const kScore = keywordScore(row);\n  const combined = canVector ? 0.75 * vScore + 0.25 * kScore : kScore;\n\n  return {\n    score: Number(combined.toFixed(4)),\n    vector_score: Number(vScore.toFixed(4)),\n    keyword_score: Number(kScore.toFixed(4)),\n    vector_matched: canVector,\n    doc_key: row.doc_key,\n    title: row.title,\n    category: row.category,\n    tags: Array.isArray(row.tags) ? row.tags : [],\n    chunk_index: Number(row.chunk_index),\n    content: row.content,\n    embedding_model: row.embedding_model ?? null,\n    updated_at: row.updated_at,\n  };\n});\n\nscored.sort((a, b) => b.score - a.score);\nconst topResults = scored\n  .filter((r) => r.score > 0 || scored.length <= searchCfg.top_k)\n  .slice(0, searchCfg.top_k)\n  .map((r, idx) => ({ rank: idx + 1, ...r }));\n\nconst searchMode =\n  !queryVec\n    ? 'keyword_fallback'\n    : vectorMatchCount > 0\n      ? 'hybrid_vector_keyword'\n      : 'keyword_dim_mismatch_fallback';\n\nreturn [\n  {\n    json: {\n      ok: true,\n      tool: 'search_knowledge',\n      query: searchCfg.query,\n      search_mode: searchMode,\n      query_embedding_provider: queryProvider,\n      query_embedding_model: queryModel,\n      query_embedding_dim: queryDim,\n      total_candidates: rows.length,\n      returned_count: topResults.length,\n      results: topResults,\n      error: null,\n    },\n  },\n];"
+      }
+    },
+    {
+      "id": "kr-format-err",
+      "name": "Format Knowledge Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1620,
+        40
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const inp = $('Normalize Knowledge Input').first()?.json ?? {};\nconst errPayload = $input.first()?.json ?? {};\nconst message =\n  typeof errPayload.error === 'string'\n    ? errPayload.error\n    : errPayload.error?.message ||\n      errPayload.message ||\n      `Unsupported or failed knowledge action: \"${inp.action || 'empty'}\"`;\n\nreturn [\n  {\n    json: {\n      ok: false,\n      tool: inp.action || 'unknown',\n      error: message,\n    },\n  },\n];"
+      }
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Normalize Knowledge Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Sample Knowledge Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample Knowledge Input": {
+      "main": [
+        [
+          {
+            "node": "Normalize Knowledge Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Knowledge Input": {
+      "main": [
+        [
+          {
+            "node": "Route by Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Action": {
+      "main": [
+        [
+          {
+            "node": "Validate, Filter Secrets & Chunk",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Search Query",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Knowledge Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate, Filter Secrets & Chunk": {
+      "main": [
+        [
+          {
+            "node": "Save Allowed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Allowed?": {
+      "main": [
+        [
+          {
+            "node": "Upsert Doc & Prune Chunks",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Knowledge Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert Doc & Prune Chunks": {
+      "main": [
+        [
+          {
+            "node": "Expand Chunks",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Knowledge Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expand Chunks": {
+      "main": [
+        [
+          {
+            "node": "Embed Chunks (LLM Gateway)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embed Chunks (LLM Gateway)": {
+      "main": [
+        [
+          {
+            "node": "Merge Chunk Embeddings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Chunk Embeddings": {
+      "main": [
+        [
+          {
+            "node": "Upsert Chunks (Postgres)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert Chunks (Postgres)": {
+      "main": [
+        [
+          {
+            "node": "Format Save Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Knowledge Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Search Query": {
+      "main": [
+        [
+          {
+            "node": "Search Allowed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Allowed?": {
+      "main": [
+        [
+          {
+            "node": "Embed Query (LLM Gateway)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Knowledge Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embed Query (LLM Gateway)": {
+      "main": [
+        [
+          {
+            "node": "Fetch Candidate Chunks (Postgres)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fetch Candidate Chunks (Postgres)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Candidate Chunks (Postgres)": {
+      "main": [
+        [
+          {
+            "node": "Hybrid Rank & Format Results",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Knowledge Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveExecutionProgress": false,
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  },
+  "active": false,
+  "versionId": "00000000-0000-4000-8000-00000000c251",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

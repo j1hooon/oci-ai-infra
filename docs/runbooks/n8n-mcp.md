@@ -97,3 +97,50 @@ curl -sS -X POST https://n8n.j1hoon.store/mcp/oci-hub \
   }
 }
 ```
+
+---
+
+## 6. Step C-2.5 — 개인 지식 저장소 RAG (`save_knowledge`, `search_knowledge`)
+
+`node-main-arm`의 기존 `coolify-db` (`postgres:15-alpine`)에는 `pgvector` 확장이 없으므로 별도 컨테이너를 추가하지 않고 **`knowledge` 전용 DB + `knowledge_app` 최소 권한 역할 + `JSONB` 임베딩 + 하이브리드(코사인+키워드) 검색**으로 구성한다.
+
+### 1) DB·역할 생성 및 스키마 초기화 (`node-main-arm`, 사용자 승인 후 실행)
+```bash
+# 1. 랜덤 비밀번호로 knowledge_app 역할 및 knowledge DB 생성 (비밀번호는 오프라인/Vaultwarden 보관)
+sudo docker exec -i coolify-db psql -U coolify -d postgres <<'SQL'
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'knowledge_app') THEN
+    CREATE ROLE knowledge_app LOGIN PASSWORD '<STRONG_RANDOM_PASSWORD>';
+  END IF;
+END $$;
+SQL
+sudo docker exec -i coolify-db psql -U coolify -d postgres -c \
+  "CREATE DATABASE knowledge OWNER knowledge_app ENCODING 'UTF8';"
+
+# 2. idempotent 스키마 적용 (knowledge_docs, knowledge_chunks, 인덱스)
+sudo docker exec -i coolify-db psql -U coolify -d knowledge < infra/sql/knowledge_init.sql
+```
+* **자동 백업 연동:** `scripts/backup_to_oci.sh`가 `coolify-db` 전체를 `pg_dumpall`로 일일 암호화 백업하므로 `knowledge` DB도 추가 설정 없이 자동 백업된다.
+
+### 2) `n8n` ↔ `coolify-db` 내부 네트워크 연결 (Coolify UI)
+* 현재 `coolify-db`는 `coolify` 네트워크(`172.20.1.3`), `n8n`은 자체 스택 네트워크(`172.20.3.2`)에 분리되어 있다.
+* Coolify UI(`http://100.80.50.100:8000`) → `n8n` 리소스 → **Settings → Connect To Predefined Network** 활성화 후 재배포한다. (5432 포트는 호스트·공인망에 절대 노출하지 않는다.)
+
+### 3) n8n Credential 등록 및 워크플로 Import / Publish
+1. n8n **`Credentials` → `+ Add Credential` → `Postgres`**:
+   * 이름: `OCI Knowledge Postgres (knowledge_app)`
+   * Host: `coolify-db` / Port: `5432` / Database: `knowledge` / User: `knowledge_app` / Password: `<생성한 비밀번호>` / SSL: `Disable`
+2. [`workflows/n8n/c2-knowledge-runner.json`](../../workflows/n8n/c2-knowledge-runner.json) Import:
+   * 3개 Postgres 노드에 `OCI Knowledge Postgres (knowledge_app)` 연결.
+   * `Embed Chunks (LLM Gateway)`·`Embed Query (LLM Gateway)`에 `[Core] LLM Gateway` 연결.
+   * **Save & Publish** 후 워크플로 ID 메모.
+3. [`workflows/n8n/c2-remote-mcp-server.json`](../../workflows/n8n/c2-remote-mcp-server.json) 업데이트:
+   * `save_knowledge`·`search_knowledge` 노드에 `[C2] Knowledge Runner` 연결(기존 3개 Tool 및 Bearer Credential 유지) → **Save & Publish**.
+   * Antigravity MCP 패널에서 `oci-n8n-hub` **Restart/Refresh**.
+
+### 4) E2E 검증 체크리스트
+1. **시크릿 필터 차단 확인:** `save_knowledge`에 `Bearer test_secret_...` 같은 민감 패턴 전달 시 `ok: false`, `SECRET_DETECTED`로 DB 저장·외부 EMBED 호출 전 즉시 차단되는지 확인.
+2. **Idempotent Upsert 확인:** 동일 `doc_key`로 2회 저장 시 `knowledge_docs` 행이 중복 생성되지 않고 `updated_at`·청크가 갱신되는지 확인.
+3. **하이브리드 검색 확인:** `search_knowledge` 질의 시 `search_mode: "hybrid_vector_keyword"`(또는 EMBED 폴백 시 `keyword_fallback`)로 상위 `top_k` 청크와 점수(`vector_score`, `keyword_score`)가 정상 반환되는지 확인.
+4. **메모리 점검:** `node-main-arm`에서 `docker stats --no-stream`으로 `n8n`(`1536m` 상한) 및 `coolify-db` 메모리 여유 확인.
