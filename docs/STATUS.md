@@ -1,6 +1,6 @@
 # STATUS
 - Last updated: 2026-12-20
-- Current Phase: 5 진행 중 (Step A Cloudflare Proxy 완료 + Step B Beszel 완료 + Step C-1 완료 + Step C-2 원격 MCP 3종 검증 완료 + Step C-2.5 개인 RAG 지식 저장소 SQL·워크플로 템플릿 작성 완료, DB 초기화·UI Import 대기)
+- Current Phase: 5 진행 중 (Step A Cloudflare Proxy 완료 + Step B Beszel 완료 + Step C-1 완료 + Step C-2 원격 MCP 3종 완료 + Step C-2.5 개인 RAG 지식 저장소(`save_knowledge`/`search_knowledge`, `coolify-db/knowledge`, 초기 시드 4건/8청크, 시크릿 차단·Upsert·하이브리드 검색) 실전 검증 완료, 다음 예정: Step C-3 `node-worker-amd2` 크롤러)
 
 ## Nodes
 | Node | Shape | OCPU | RAM | Disk(limit/used) | Public IP | Tailscale IP | 역할 |
@@ -80,3 +80,4 @@
 | 2026-12-20 | 5 (Step C-2) | `workflows/n8n/c2-remote-mcp-server.json`, `workflows/n8n/c2-mcp-tool-runner.json`, `workflows/n8n/README.md`, `docs/runbooks/n8n-mcp.md`, `docs/architecture.md`, `docs/STATUS.md` | Step C-2 준비: `n8n 3.6.2` Streamable HTTP(`mcpTrigger` v2.1 + `httpBearerAuth`) 원격 MCP 서버, SSRF 방어 포함 3종 Tool(`ToolWorkflow` v2.2 + 공유 Runner) 템플릿 및 Antigravity 연동·보안 검증 가이드 작성 |
 | 2026-12-20 | 5 (Step C-2) | `workflows/n8n/c2-mcp-tool-runner.json`, `docs/STATUS.md` | Step C-2 완료: Runner 9필드 `any` 스키마·순수 JS SSRF 가드(`URL` 전역 미노출 대응) 동기화, Antigravity `oci-n8n-hub` 3종 도구(`research_reference_url`, `distill_long_context`, `notify_discord`)·SSRF 차단(`127.0.0.1:5678`, `169.254.169.254`) 및 `n8n` 메모리(`570.7MiB/1.5GiB`) 실전 검증 완료 |
 | 2026-12-20 | 5 (Step C-2.5) | `infra/sql/knowledge_init.sql`, `workflows/n8n/c2-knowledge-runner.json`, `workflows/n8n/c2-remote-mcp-server.json`, `workflows/n8n/README.md`, `docs/runbooks/n8n-mcp.md`, `docs/architecture.md`, `docs/STATUS.md` | Step C-2.5 준비: `coolify-db`(`postgres:15-alpine`, `pgvector` 미설치) 전용 `knowledge` DB 스키마(`JSONB` 벡터), `[C2] Knowledge Runner`(시크릿 필터·청킹·CTE Upsert·하이브리드 검색) 및 `save_knowledge`/`search_knowledge` MCP Tool 추가 |
+| 2026-12-20 | 5 (Step C-2.5) | `docs/STATUS.md` | Step C-2.5 완료: `coolify-db` `knowledge` DB·`knowledge_app` 초기화, Coolify Predefined Network 연결, `oci-n8n-hub` 5종 도구 E2E(`SECRET_DETECTED` 차단·idempotent Upsert·초기 시드 4건/8청크 `@cf/baai/bge-m3` 1024차원 적재·`hybrid_vector_keyword` 1위 검색) 검증 완료 |
