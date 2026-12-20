@@ -231,6 +231,22 @@ Terraform·OCI CLI 스크립트에서 **사용 금지** (`make verify`가 자동
 
 ---
 
-## 9. Reference Links (재확인용)
+## 9. Personal Knowledge Base (`oci-n8n-hub`) Operating Rules
+
+원격 MCP `oci-n8n-hub`(`save_knowledge` / `search_knowledge`)로 운영하는 개인 RAG 지식 저장소를 사용할 때 아래 규칙을 준수한다.
+
+* **Search-First:** 인프라 변경, 트러블슈팅, 개발 스택·UI 설계 작업을 시작하기 전에 먼저 `search_knowledge`로 기존 기준과 과거 해법을 조회한다.
+* **Upsert-First:** 기존 규칙·가이드가 변경되면 반드시 `search_knowledge`로 기존 `doc_key`를 먼저 확인하고 **동일한 `doc_key`로 덮어쓰기(Upsert)** 한다. 유사한 새 `doc_key`를 중복 생성하지 않는다.
+* **Save-on-Finish:** 15분 이상 소요된 오류를 해결했거나 재사용 가치가 있는 규칙·ADR이 확정되면, 작업 마무리 시 비민감 요약 카드 저장(`save_knowledge`)을 사용자에게 제안한다.
+* **고정 카테고리 (5종 + 예외 1종):**
+  * `troubleshooting` / `infra-standards` / `coding-conventions` / `design-system` / `decision-log`
+  * 특정 프로젝트에만 국한된 메모는 예외적으로 `project-<name>` 사용.
+* **카드 규격 및 금지 사항:**
+  * **1 `doc_key` = 1 주제** (`1,000`~`3,000`자 권장), 검색 정확도를 위해 핵심 에러 원문·도구/모델 버전 문자열은 영문 원문을 병기한다.
+  * **적재 절대 금지:** 시크릿·API 키·토큰·OCID, 개인 식별 정보(PII), 공식 문서 통복사, 크롤러 기반 자동 대량 적재.
+
+---
+
+## 10. Reference Links (재확인용)
 * Oracle Always Free 리소스: https://docs.oracle.com/en-us/iaas/Content/FreeTier/resourceref.htm
 * 수치가 이 문서와 다르면 **임의 수정 금지 → 1.1-6에 따라 보고.**

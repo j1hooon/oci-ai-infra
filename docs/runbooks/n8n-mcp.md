@@ -144,3 +144,36 @@ sudo docker exec -i coolify-db psql -U coolify -d knowledge < infra/sql/knowledg
 2. **Idempotent Upsert 확인:** 동일 `doc_key`로 2회 저장 시 `knowledge_docs` 행이 중복 생성되지 않고 `updated_at`·청크가 갱신되는지 확인.
 3. **하이브리드 검색 확인:** `search_knowledge` 질의 시 `search_mode: "hybrid_vector_keyword"`(또는 EMBED 폴백 시 `keyword_fallback`)로 상위 `top_k` 청크와 점수(`vector_score`, `keyword_score`)가 정상 반환되는지 확인.
 4. **메모리 점검:** `node-main-arm`에서 `docker stats --no-stream`으로 `n8n`(`1536m` 상한) 및 `coolify-db` 메모리 여유 확인.
+
+### 5) 지식 DB 유지보수 (월 1회 점검 SQL)
+`search_knowledge`는 최근 500청크 윈도우(`LIMIT 500`) 내에서 하이브리드 랭킹을 수행하므로 월 1회 아래 읽기 전용 SQL로 문서·청크 누적량과 중복 키를 점검한다.
+
+```bash
+sudo docker exec -i coolify-db psql -U coolify -d knowledge <<'SQL'
+-- 1. 전체 문서 목록 및 최근 갱신일 확인
+SELECT id, category, doc_key, title, chunk_count, updated_at
+FROM knowledge_docs
+ORDER BY category, updated_at DESC;
+
+-- 2. 카테고리별 문서·청크 수량 요약
+SELECT category,
+       count(*) AS doc_count,
+       coalesce(sum(chunk_count), 0) AS total_chunks
+FROM knowledge_docs
+GROUP BY category
+ORDER BY category;
+
+-- 3. 총 청크 수 vs 500청크 검색 윈도우 사용률 점검
+SELECT count(*) AS stored_chunks,
+       500 AS search_window_limit,
+       round(count(*) * 100.0 / 500, 1) AS window_usage_pct
+FROM knowledge_chunks;
+SQL
+```
+
+* **오래된 테스트·중복 문서 정리 (삭제 시 `knowledge_chunks` 자동 `ON DELETE CASCADE`):**
+  ```bash
+  sudo docker exec -i coolify-db psql -U coolify -d knowledge -c \
+    "DELETE FROM knowledge_docs WHERE doc_key = '<TARGET_DOC_KEY>';"
+  ```
+* 총 청크 수가 400개(윈도우 80%)를 넘으면 오래된 단발성 메모를 정리하거나 `category` 필터 검색을 기본으로 사용한다.
