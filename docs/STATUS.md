@@ -1,6 +1,6 @@
 # STATUS
 - Last updated: 2026-12-20
-- Current Phase: 5 진행 중 (Step A Cloudflare Proxy 완료 + Step B Beszel 완료 + Step C-1 4-Provider LLM Gateway·AI Hub 실전 배포·Discord E2E 완료 + Step C-2 원격 MCP 템플릿·Antigravity 연동 가이드 작성 완료, UI Import·검증 대기)
+- Current Phase: 5 진행 중 (Step A Cloudflare Proxy 완료 + Step B Beszel 완료 + Step C-1 4-Provider LLM Gateway·AI Hub 완료 + Step C-2 원격 MCP 서버(`/mcp/oci-hub`) Antigravity 연동·3종 도구·SSRF 차단·메모리 검증 완료, 다음 예정: Step C-3 `node-worker-amd2` 크롤러)
 
 ## Nodes
 | Node | Shape | OCPU | RAM | Disk(limit/used) | Public IP | Tailscale IP | 역할 |
@@ -78,3 +78,4 @@
 | 2026-12-18 | 5 (Step C-1) | `workflows/n8n/core-llm-gateway.json`, `workflows/n8n/README.md`, `docs/architecture.md`, `docs/STATUS.md` | `LONG` 1순위 `gemini-3.8-flash`의 `thinkingLevel`을 `"low"` / `maxOutputTokens >= 2048`로 분리(`gemini-3.5-flash-lite` `"minimal"` 유지) |
 | 2026-12-20 | 5 (Step C-1) | `docs/STATUS.md` | Step C-1 완료 반영: `[Core] LLM Gateway`(4-Provider) 및 `[C1] AI Notification Hub` n8n UI 실전 배포·End-to-End Discord 알림 검증 완료 |
 | 2026-12-20 | 5 (Step C-2) | `workflows/n8n/c2-remote-mcp-server.json`, `workflows/n8n/c2-mcp-tool-runner.json`, `workflows/n8n/README.md`, `docs/runbooks/n8n-mcp.md`, `docs/architecture.md`, `docs/STATUS.md` | Step C-2 준비: `n8n 3.6.2` Streamable HTTP(`mcpTrigger` v2.1 + `httpBearerAuth`) 원격 MCP 서버, SSRF 방어 포함 3종 Tool(`ToolWorkflow` v2.2 + 공유 Runner) 템플릿 및 Antigravity 연동·보안 검증 가이드 작성 |
+| 2026-12-20 | 5 (Step C-2) | `workflows/n8n/c2-mcp-tool-runner.json`, `docs/STATUS.md` | Step C-2 완료: Runner 9필드 `any` 스키마·순수 JS SSRF 가드(`URL` 전역 미노출 대응) 동기화, Antigravity `oci-n8n-hub` 3종 도구(`research_reference_url`, `distill_long_context`, `notify_discord`)·SSRF 차단(`127.0.0.1:5678`, `169.254.169.254`) 및 `n8n` 메모리(`570.7MiB/1.5GiB`) 실전 검증 완료 |
