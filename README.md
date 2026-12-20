@@ -73,13 +73,13 @@ flowchart TB
 
 ---
 
-## 3. 주요 엔지니어링 의사결정 & 트러블슈팅 하이라이트
+## 3. 실전 트러블슈팅 & 보안 설계 하이라이트 (5선)
 
-* **저사양 노드(`952MiB` RAM) 멀티스테이지 빌드 OOM 회피 & 경량 런타임:** `node-worker-amd2`(`E2.1.Micro`)에서 React/Vite 빌드가 OOM으로 중단되지 않도록 2GB Swap 선행 구성과 `Dockerfile` Stage 1 `NODE_OPTIONS="--max-old-space-size=512"`를 적용해 **피크 RAM `566MiB` / Swap `214MiB`로 OOM 0회 빌드**를 달성했고, 런타임은 비루트 `uvicorn --workers 1` 단일 프로세스로 **`~49MiB`**(`256MiB` 상한 대비 19%)를 유지합니다.
-* **공인 포트 무개방 멀티노드 프록시 연동:** `cloud-news`를 워커 노드의 Tailscale 사설망 IP(`:8080`)에만 바인딩하고 `node-main-arm` 기존 `coolify-proxy`(Traefik v3.8)의 동적 파일 프로바이더(`--providers.file.watch=true`)로 라우팅해, 추가 터널 컨테이너나 OCI Security List 포트 개방 없이 `Let's Encrypt` + Cloudflare `Full (strict)` HTTPS를 무중단 개통했습니다.
-* **추가 벡터 DB 없는 경량 하이브리드 RAG 설계:** `pgvector`가 없는 기존 `coolify-db`(`postgres:15-alpine`)를 교체하거나 별도 벡터 DB 컨테이너를 띄우지 않고, 전용 `knowledge` DB·최소 권한 역할(`knowledge_app`) + `JSONB` 임베딩 벡터 기반 코사인/키워드 하이브리드 검색으로 메모리 오버헤드 0 및 일일 `knowledge-db.sql` 암호화 백업 자동 포함을 달성했습니다.
-* **로그 민감 경로 차단 및 Docker Compose `.env` `$` 변수 치환 해결:** E2E 점검 중 `httpx` 기본 `INFO` 로거가 컨테이너 stdout에 Discord Webhook 경로를 남기는 문제를 포착해 로거 레벨을 `WARNING`으로 상향(`DISCORD_WEBHOOK_URL_IN_LOGS=0`)했고, Docker Compose v2가 `.env` 내 따옴표 없는 `$` 문자열을 환경변수로 치환해 n8n Webhook `403`을 유발한 원인을 진단·해결(작은따옴표 리터럴 고정 + 신규 내부 시크릿 `openssl rand -hex 32` 표준화)한 뒤 `oci-n8n-hub` 트러블슈팅 카드로 자산화했습니다.
-* **IaC·에이전트 협업용 자동 정적 가드레일 (`scripts/verify.sh`):** 금지 유료 리소스, 허용 외 Shape, `VPU > 10`, `ignore_changes` 누락, 관리 포트/SSH 전체 공개, 시크릿 패턴, LF 줄바꿈, Compose `mem_limit`/고정 태그, Terraform Plan JSON 자원 합계 및 `destroy/replace` 0건을 단일 명령(`make verify`)으로 검증합니다.
+1. **저사양 노드(`952MiB` RAM) OOM 회피 멀티스테이지 빌드 & 경량 런타임:** `node-worker-amd2`(`E2.1.Micro`)에서 React/Vite 빌드 OOM을 막기 위해 2GB Swap 선행 구성과 `Dockerfile` Stage 1 `NODE_OPTIONS="--max-old-space-size=512"`를 적용해 **피크 RAM `566MiB` / Swap `214MiB`로 OOM 0회 빌드**를 달성했고, 런타임은 비루트 단일 프로세스로 **`~49MiB`**(`256MiB` 상한 대비 19%)를 유지합니다.
+2. **공인 포트 무개방 Tailscale 전용 바인딩 & 동적 프록시 연동:** `cloud-news`를 워커 노드 Tailscale 사설망(`:8080`)에만 바인딩하고 `node-main-arm` 기존 `coolify-proxy`(Traefik v3.8 `--providers.file.watch=true`) 동적 라우트로 연결해, 추가 터널 데몬이나 OCI Security List 포트 개방 없이 `Let's Encrypt` + Cloudflare `Full (strict)` HTTPS를 무중단 개통했습니다.
+3. **로그 민감 경로 차단(`httpx`) & Docker Compose `.env` `$` 치환 해결:** `httpx`/`httpcore` 로거 레벨을 `WARNING`으로 상향해 컨테이너 stdout의 Discord Webhook URL 노출을 **`0건`** 으로 차단했고, Docker Compose v2가 `.env` 내 따옴표 없는 `$` 문자열을 환경변수로 치환해 n8n Webhook `403`을 유발한 원인을 진단·해결(작은따옴표 리터럴 고정 + 신규 내부 시크릿 `openssl rand -hex 32` 표준화)한 뒤 `oci-n8n-hub` 트러블슈팅 카드로 자산화했습니다.
+4. **`knowledge` DB 백업 누락 보강 & `restic forget --group-by host,tags` 버그 해결:** 실제 백업 감사에서 `pg_dump` 단일 DB 지정으로 누락된 `knowledge` DB(`knowledge-db.sql`)와 Traefik 동적 라우트를 추가하고, 매 실행마다 달라지는 `mktemp` 스테이징 경로 때문에 `restic` 기본 그룹화(`host,paths`)가 구 스냅샷을 삭제하지 못하던 버그를 `--group-by host,tags` + `--dry-run` 선검증 후 `--prune`으로 해결했습니다(`4.12 MiB` 회수, 총 **`15.18 MiB / 10 GiB`** 유지).
+5. **워커 노드(`node-worker-amd2`) 최소 권한 분리 & 정적 가드레일 (`scripts/verify.sh`):** 외부 RSS/웹 피드를 수집하는 워커 노드에는 OCI 백업 자격증명(`Customer Secret Key`·`RESTIC_PASSWORD`)을 배치하지 않고 6시간 디스크 감시만 유지해 침해 시 백업 저장소 접근을 원천 차단하며, 모든 변경은 `make verify`(`PASS 55 / FAIL 0`)로 비용·보안·Compose·Plan 파괴 0건을 자동 검증합니다.
 
 ---
 
