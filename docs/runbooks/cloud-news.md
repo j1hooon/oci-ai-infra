@@ -11,7 +11,7 @@
        │ (Track A: 6h / Track B: Daily 08:00 KST)
        ▼
 [node-worker-amd2: cloud-news (Python 3.12 + FastAPI + SQLite + React SPA)]
-  ├─ 127.0.0.1:8080 (공인 포트 미노출)
+  ├─ 100.75.250.37:8080 (Tailscale IP 전용 바인딩 — 공인 포트 미노출)
   ├─ Cloudflare Tunnel (cloudflared) ──► https://news.j1hoon.store
   ├─ POST https://n8n.j1hoon.store/webhook/llm-json ([C3] LLM JSON Webhook → [Core] LLM Gateway)
   └─ Discord Webhook (짧은 헤드라인 + https://news.j1hoon.store/... 링크만 발송)
@@ -77,7 +77,7 @@
 
 ### 권장안 A: `node-worker-amd2` 단독 배포 + Cloudflare Tunnel (`news.j1hoon.store`)
 
-OCI Security List에 `8080` 포트를 열지 않고, `cloud-news`는 `127.0.0.1:8080`에만 바인딩한 뒤 Cloudflare Tunnel(`cloudflared`)로 `https://news.j1hoon.store`를 안전하게 공개한다.
+OCI Security List에 `8080` 포트를 열지 않고, `cloud-news`는 `node-worker-amd2`의 **Tailscale IP(`100.75.250.37:8080`)**에만 바인딩한다. (`node-worker-amd2`에 이미 `/etc/sysctl.d/99-nonlocal-bind.conf`가 적용되어 있어 재부팅 시에도 안전하다.) 이렇게 하면 `cloudflared`를 `node-worker-amd2` 또는 `node-main-arm` 어느 노드에 두어도 `http://100.75.250.37:8080`으로 502 없이 연결되며, Tailscale 연결 기기에서도 즉시 대시보드를 미리 확인할 수 있다.
 
 1. **소스 배치 및 `.env` 생성 (`node-worker-amd2`):**
    ```bash
@@ -97,17 +97,17 @@ OCI Security List에 `8080` 포트를 열지 않고, `cloud-news`는 `127.0.0.1:
    docker compose up -d
    docker compose ps
    ```
-3. **로컬 헬스 및 바인딩 확인:**
+3. **Tailscale 헬스 및 바인딩 확인:**
    ```bash
-   curl -sS http://127.0.0.1:8080/health | jq .
-   ss -tulpn | grep 8080   # 127.0.0.1:8080 만 리스닝 확인 (0.0.0.0 금지)
+   curl -sS http://100.75.250.37:8080/health | jq .
+   ss -tulpn | grep 8080   # 100.75.250.37:8080 만 리스닝 확인 (0.0.0.0 금지)
    ```
 4. **Cloudflare Tunnel (`news.j1hoon.store`) 연결:**
-   * Cloudflare Zero Trust 대시보드 → **Networks → Tunnels → Create a tunnel (`Cloudflared`)** → 이름 예: `oci-worker-amd2`.
+   * Cloudflare Zero Trust 대시보드 → **Networks → Tunnels → Create a tunnel (`Cloudflared`)** → 이름 예: `oci-worker-amd2` (또는 `node-main-arm` 호스팅 터널).
    * **Public Hostname** 추가:
      * Subdomain: `news`, Domain: `j1hoon.store`
-     * Service Type: `HTTP`, URL: `127.0.0.1:8080`
-   * `node-worker-amd2`에 `cloudflared` 서비스(또는 별도 고정 태그 컨테이너) 설치 후 토큰 연결 → `https://news.j1hoon.store/health` `200 OK` 확인.
+     * Service Type: `HTTP`, URL: `100.75.250.37:8080`
+   * 선택한 노드(`node-worker-amd2` 또는 `node-main-arm`)에 `cloudflared` 서비스(또는 고정 태그 컨테이너) 설치 후 토큰 연결 → `https://news.j1hoon.store/health` `200 OK` 확인.
 
 ### 대안 B: Coolify Git 배포 (`node-main-arm` 또는 원격 서버)
 

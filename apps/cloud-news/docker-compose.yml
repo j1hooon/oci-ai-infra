@@ -3,7 +3,8 @@
 # 역할: Cloud & IT 경량 크롤러 + 모던 브리핑 대시보드 (news.j1hoon.store)
 #
 # 보안 및 가드레일 (AGENTS.md 2.3·8장):
-# - 127.0.0.1:8080에만 바인딩해 외부 공인 IP 직접 노출을 차단한다 (Cloudflare Tunnel 경유 공개).
+# - Tailscale IP(100.75.250.37:8080)에만 바인딩해 외부 공인 IP 직접 노출을 차단한다.
+#   (node-worker-amd2 또는 node-main-arm 어느 쪽에 cloudflared를 두어도 http://100.75.250.37:8080 으로 502 없이 연결 가능)
 # - 런타임 메모리 상한 256m / 스왑 512m / CPU 0.50 고정 (E2.1.Micro OOM 방지).
 # - 비루트(uid 10001) 실행 + no-new-privileges + json-file 10m×3 로그 로테이션.
 
@@ -27,7 +28,7 @@ services:
       - DB_PATH=/data/cloud_news.db
       - STATIC_DIR=/app/static
     ports:
-      - "${CLOUD_NEWS_BIND_IP:-127.0.0.1}:8080:8080"
+      - "${CLOUD_NEWS_BIND_IP:-100.75.250.37}:8080:8080"
     volumes:
       - cloud-news-data:/data
     healthcheck:

@@ -36,6 +36,7 @@ COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
 
 COPY --chown=appuser:appuser app/ /app/app/
+COPY --chown=appuser:appuser tests/ /app/tests/
 COPY --from=web-builder --chown=appuser:appuser /web/dist/ /app/static/
 
 USER appuser
