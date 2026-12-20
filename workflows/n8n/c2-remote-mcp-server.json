@@ -1,0 +1,318 @@
+{
+  "name": "[C2] Remote MCP Server",
+  "nodes": [
+    {
+      "id": "note-mcp-server",
+      "name": "Note: Remote MCP Server",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -340,
+        -140
+      ],
+      "parameters": {
+        "content": "## [C2] Remote MCP Server (`https://n8n.j1hoon.store/mcp/oci-hub`)\n- **Transport:** Streamable HTTP (`mcpTrigger` `typeVersion: 2.1`, Cloudflare 100s timeout friendly)\n- **Auth:** `Bearer Auth` (`httpBearerAuth` credential — NEVER set to None)\n- **Privacy:** Public / non-sensitive data ONLY (never pass Vaultwarden, keys, `.env`, or PII)",
+        "height": 280,
+        "width": 760,
+        "color": 5
+      }
+    },
+    {
+      "id": "note-mcp-tools",
+      "name": "Note: Exposed MCP Tools",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -340,
+        220
+      ],
+      "parameters": {
+        "content": "## 3 Exposed MCP Tools (`ToolWorkflow` v2.2 -> `[C2] MCP Tool Runner`)\n1. `research_reference_url(url, focus)` — SSRF-blocked public URL fetch + LONG LLM summary\n2. `distill_long_context(text, goal, lane?)` — Long log/doc distillation (`LONG` default, optional `SMART`)\n3. `notify_discord(title, message, source?, lane?)` — Sends alert via `[C1] AI Notification Hub`",
+        "height": 280,
+        "width": 980,
+        "color": 4
+      }
+    },
+    {
+      "id": "c2-mcp-trigger",
+      "name": "OCI Remote MCP Server",
+      "type": "@n8n/n8n-nodes-langchain.mcpTrigger",
+      "typeVersion": 2.1,
+      "webhookId": "c2-oci-remote-mcp-server",
+      "position": [
+        0,
+        0
+      ],
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "REPLACE_CRED_MCP_BEARER",
+          "name": "OCI MCP Server Bearer Token"
+        }
+      },
+      "parameters": {
+        "authentication": "bearerAuth",
+        "path": "oci-hub",
+        "instructions": "OCI Osaka remote MCP hub backed by free-tier LLMs. Use ONLY for public or non-sensitive data (never send Vaultwarden secrets, credentials, private keys, .env contents, or personal PII)."
+      }
+    },
+    {
+      "id": "c2-tool-url",
+      "name": "research_reference_url",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        -260,
+        320
+      ],
+      "parameters": {
+        "name": "research_reference_url",
+        "description": "Fetch a PUBLIC http/https reference URL (private/local/Tailscale/metadata IPs and redirects are blocked) and return a concise Korean technical summary focused on the requested topic. Public/non-sensitive URLs only.",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_C2_MCP_TOOL_RUNNER_WORKFLOW_ID",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "action": "research_reference_url",
+            "url": "={{ $fromAI('url', 'Public http:// or https:// URL to fetch and analyze (private/local/Tailscale IPs are blocked)', 'string') }}",
+            "focus": "={{ $fromAI('focus', 'Specific analysis focus, e.g. API schema, key specs, limits, or changelog summary', 'string') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "action",
+              "displayName": "action",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "url",
+              "displayName": "url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "focus",
+              "displayName": "focus",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      }
+    },
+    {
+      "id": "c2-tool-distill",
+      "name": "distill_long_context",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        40,
+        320
+      ],
+      "parameters": {
+        "name": "distill_long_context",
+        "description": "Distill a long non-sensitive document, article, or log into a structured Korean summary and checklist using the free-tier LLM Gateway (LONG lane default, or SMART for complex reasoning). Never pass secrets or PII.",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_C2_MCP_TOOL_RUNNER_WORKFLOW_ID",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "action": "distill_long_context",
+            "text": "={{ $fromAI('text', 'Long non-sensitive document, article, or log text to distill (never pass secrets or PII)', 'string') }}",
+            "goal": "={{ $fromAI('goal', 'Extraction goal, e.g. root cause summary, key specs, or actionable checklist', 'string') }}",
+            "lane": "={{ $fromAI('lane', 'Optional LLM lane: LONG (default, Korean summary) or SMART (complex reasoning)', 'string', 'LONG') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "action",
+              "displayName": "action",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "text",
+              "displayName": "text",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "goal",
+              "displayName": "goal",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "lane",
+              "displayName": "lane",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      }
+    },
+    {
+      "id": "c2-tool-notify",
+      "name": "notify_discord",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        340,
+        320
+      ],
+      "parameters": {
+        "name": "notify_discord",
+        "description": "Send a non-sensitive task completion summary or operational alert to Discord via the existing [C1] AI Notification Hub. Never include secrets, tokens, or PII.",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_C2_MCP_TOOL_RUNNER_WORKFLOW_ID",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "action": "notify_discord",
+            "title": "={{ $fromAI('title', 'Short notification title for Discord', 'string') }}",
+            "message": "={{ $fromAI('message', 'Non-sensitive task completion summary or alert body', 'string') }}",
+            "source": "={{ $fromAI('source', 'Optional caller label, e.g. antigravity-mcp or claude-desktop', 'string', 'remote-mcp') }}",
+            "lane": "={{ $fromAI('lane', 'Optional AI Hub lane: FAST (concise alert, default) or LONG (briefing)', 'string', 'FAST') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "action",
+              "displayName": "action",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "title",
+              "displayName": "title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "message",
+              "displayName": "message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "source",
+              "displayName": "source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "lane",
+              "displayName": "lane",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      }
+    }
+  ],
+  "connections": {
+    "research_reference_url": {
+      "ai_tool": [
+        [
+          {
+            "node": "OCI Remote MCP Server",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "distill_long_context": {
+      "ai_tool": [
+        [
+          {
+            "node": "OCI Remote MCP Server",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "notify_discord": {
+      "ai_tool": [
+        [
+          {
+            "node": "OCI Remote MCP Server",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveExecutionProgress": false,
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  },
+  "active": false,
+  "versionId": "00000000-0000-4000-8000-00000000c202",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

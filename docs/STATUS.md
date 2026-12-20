@@ -1,6 +1,6 @@
 # STATUS
-- Last updated: 2026-12-18
-- Current Phase: 5 진행 중 (Step A Cloudflare Proxy 완료 + Step B Beszel 완료 + Step C-1 4-Provider/4-Lane n8n LLM Gateway 실전 모델 검증 및 추론 토큰 방어 최종 확정, UI 재Import 대기)
+- Last updated: 2026-12-20
+- Current Phase: 5 진행 중 (Step A Cloudflare Proxy 완료 + Step B Beszel 완료 + Step C-1 4-Provider LLM Gateway·AI Hub 실전 배포·Discord E2E 완료 + Step C-2 원격 MCP 템플릿·Antigravity 연동 가이드 작성 완료, UI Import·검증 대기)
 
 ## Nodes
 | Node | Shape | OCPU | RAM | Disk(limit/used) | Public IP | Tailscale IP | 역할 |
@@ -76,3 +76,5 @@
 | 2026-12-18 | 5 (Step C-1) | `workflows/n8n/core-llm-gateway.json`, `workflows/n8n/c1-ai-notification-hub.json`, `workflows/n8n/README.md`, `docs/architecture.md`, `docs/STATUS.md` | Step C-1 리팩터링: Cerebras 제거(5-Provider)·Groq `openai/gpt-oss-20b/120b` 전환, 차등 타임아웃(15s/28s)·레인별 온도·앞뒤 6,000자 절삭·단일 `Normalize Success`(JSON 복구/`EMPTY_RESPONSE`)·Discord 원문 안전 폴백 반영 |
 | 2026-12-18 | 5 (Step C-1) | `workflows/n8n/core-llm-gateway.json`, `workflows/n8n/README.md`, `docs/architecture.md`, `docs/STATUS.md` | Step C-1 최종 확정: Mistral(`402` 차단) 제거→4-Provider(Gemini/Groq/Cloudflare/OpenRouter) 정리, 제공사별 추론 토큰 방어(`reasoning_effort`/`reasoning`/`thinkingLevel` + 토큰 하한 보정) 및 `Sample Test Input` 정리 |
 | 2026-12-18 | 5 (Step C-1) | `workflows/n8n/core-llm-gateway.json`, `workflows/n8n/README.md`, `docs/architecture.md`, `docs/STATUS.md` | `LONG` 1순위 `gemini-3.8-flash`의 `thinkingLevel`을 `"low"` / `maxOutputTokens >= 2048`로 분리(`gemini-3.5-flash-lite` `"minimal"` 유지) |
+| 2026-12-20 | 5 (Step C-1) | `docs/STATUS.md` | Step C-1 완료 반영: `[Core] LLM Gateway`(4-Provider) 및 `[C1] AI Notification Hub` n8n UI 실전 배포·End-to-End Discord 알림 검증 완료 |
+| 2026-12-20 | 5 (Step C-2) | `workflows/n8n/c2-remote-mcp-server.json`, `workflows/n8n/c2-mcp-tool-runner.json`, `workflows/n8n/README.md`, `docs/runbooks/n8n-mcp.md`, `docs/architecture.md`, `docs/STATUS.md` | Step C-2 준비: `n8n 3.6.2` Streamable HTTP(`mcpTrigger` v2.1 + `httpBearerAuth`) 원격 MCP 서버, SSRF 방어 포함 3종 Tool(`ToolWorkflow` v2.2 + 공유 Runner) 템플릿 및 Antigravity 연동·보안 검증 가이드 작성 |

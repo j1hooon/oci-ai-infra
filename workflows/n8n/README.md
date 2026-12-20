@@ -11,6 +11,8 @@
 |---|---|---|
 | [`core-llm-gateway.json`](core-llm-gateway.json) | `[Core] LLM Gateway` | 공용 서브 워크플로(총 40노드: 기능 34 + 스티키노트 6). 4-Provider 4-Lane(`FAST`/`LONG`/`SMART`/`EMBED`) 라우팅, 차등 타임아웃·레인별 `temperature`·제공사별 추론 토큰 방어·앞뒤 6,000자 보존 절삭·단일 `Normalize Success` 정제/JSON 복구 |
 | [`c1-ai-notification-hub.json`](c1-ai-notification-hub.json) | `[C1] AI Notification Hub` | 외부 Webhook(`POST /webhook/ai-hub`, Header Auth, `Respond Immediately`) 수신 → `<script>`/`<style>` 선제거 기반 안전 HTML 정제 → `[Core] LLM Gateway` 호출 → Discord 2,000자 분할 전송 및 전 제공사 실패 시 원문 1,800자 안전 폴백 |
+| [`c2-mcp-tool-runner.json`](c2-mcp-tool-runner.json) | `[C2] MCP Tool Runner` | Step C-2 보조 서브 워크플로(총 23노드: 기능 19 + 스티키노트 4). 3개 MCP 도구(`research_reference_url`, `distill_long_context`, `notify_discord`) 실행, SSRF·리다이렉트·바이트 상한 방어 및 `[Core] LLM Gateway` / `[C1] AI Notification Hub` 연동 |
+| [`c2-remote-mcp-server.json`](c2-remote-mcp-server.json) | `[C2] Remote MCP Server` | Step C-2 원격 MCP 서버(총 6노드: 기능 4 + 스티키노트 2). `MCP Server Trigger` v2.1 (**Streamable HTTP**, `https://n8n.j1hoon.store/mcp/oci-hub`, **Bearer Auth 필수**) + `ToolWorkflow` v2.2 3종 연결 |
 
 ### 4-Lane 라우팅 · 타임아웃 · 온도 · 추론 토큰 방어 (`Config & Normalize` 중앙 관리)
 
@@ -199,3 +201,71 @@ curl -sS -X POST https://n8n.j1hoon.store/webhook/ai-hub \
 1. `[Core] LLM Gateway`의 `Config & Normalize`에서 `enabled_providers` 4개를 임시로 모두 `false`로 저장한다.
 2. 위 `LONG` 테스트 `curl`을 실행한다.
 3. Discord에 `[무료 LLM 한도/오류 — AI 요약 생략]` 헤더와 함께 정제된 원문(최대 1,800자)이 `400 Bad Request` 없이 정상 도착하는지 확인한 뒤 `enabled_providers`를 원복한다.
+
+---
+
+## 7. Step C-2 — 원격 MCP 서버 (`https://n8n.j1hoon.store/mcp/oci-hub`)
+
+`n8nio/n8n:3.6.2`에서 검증된 **`MCP Server Trigger` (`typeVersion: 2.1`)** 는 **Streamable HTTP** (`POST /mcp/oci-hub`) 방식을 사용하므로, 장기 SSE 연결을 끊는 Cloudflare Proxy(100초 오리진 타임아웃) 환경에서도 각 Tool 호출(12~28초 이내 완료)이 안정적으로 동작한다.
+
+### 노출 MCP Tool 3종 (`ToolWorkflow` v2.2 → `[C2] MCP Tool Runner`)
+
+| MCP Tool 이름 | 파라미터 (`$fromAI`) | 동작 및 방어 장치 |
+|---|---|---|
+| `research_reference_url` | `url`, `focus` | 공개 `http`/`https` URL만 허용(SSRF 가드: `localhost`, `127/8`, `10/8`, `172.16/12`, `192.168/16`, `100.64/10` Tailscale, `169.254.169.254` 메타데이터, 내부 IPv6, Docker 단일 라벨 호스트명, 80/443 외 포트, `3xx` 리다이렉트 전부 차단). 12초 타임아웃 + 200KB 원문 상한 + 18,000자 텍스트 추출 후 `[Core] LLM Gateway` (`LONG`) 요약 반환 |
+| `distill_long_context` | `text`, `goal`, `lane?` (`LONG` 기본 / `SMART`) | 비민감 장문 로그·문서를 최대 40,000자로 안전 절삭 후 `[Core] LLM Gateway`로 한국어 핵심 요약 + 체크리스트 반환 |
+| `notify_discord` | `title`, `message`, `source?`, `lane?` (`FAST` 기본 / `LONG`) | 컨테이너 내부 루프백(`http://127.0.0.1:5678/webhook/ai-hub`) + 기존 `AI Hub Webhook Auth (X-Webhook-Secret)` 인증으로 `[C1] AI Notification Hub` 호출 후 Discord 전송 |
+
+### 추가 Credential 생성 (1종)
+* n8n UI **`Credentials` → `+ Add Credential` → `Bearer Auth`** (`httpBearerAuth`)
+  * 이름: `OCI MCP Server Bearer Token`
+  * Token: `openssl rand -hex 32` 등으로 생성한 32바이트 이상 랜덤 토큰 (코드·문서 커밋 절대 금지)
+
+### Step C-2 Import 순서 (반드시 Runner 먼저!)
+1. **`c2-mcp-tool-runner.json` 먼저 Import:**
+   * `Call LLM Gateway (URL)` 및 `Call LLM Gateway (Distill)` 노드에서 `[Core] LLM Gateway` 워크플로 선택 (`REPLACE_WITH_CORE_LLM_GATEWAY_WORKFLOW_ID` 치환).
+   * `Call C1 AI Hub Webhook` 노드에서 기존 `AI Hub Webhook Auth (X-Webhook-Secret)` Credential 연결.
+   * **Save** 후 브라우저 주소창의 워크플로 ID(`<C2_RUNNER_WF_ID>`) 메모. (`Manual Trigger`로 1회 실행해 정상 동작 및 SSRF 차단 테스트 권장)
+2. **`c2-remote-mcp-server.json` Import:**
+   * `OCI Remote MCP Server` 노드: `Authentication = Bearer Auth`, `Path = oci-hub` 확인 → `OCI MCP Server Bearer Token` Credential 연결.
+   * 3개 Tool 노드(`research_reference_url`, `distill_long_context`, `notify_discord`): `Workflow` 드롭다운에서 Step 1의 **`[C2] MCP Tool Runner`** 선택. *(이미 채워진 `workflowInputs`의 `action` 고정값과 `$fromAI(...)` 표현식은 덮어쓰지 말고 유지한다.)*
+   * **Save** → 우측 상단 **`Active`** 활성화.
+
+### 보안 및 Streamable HTTP 검증 (`curl`)
+```bash
+# 1) 무인증 차단 확인 (Phase 3 이월 필수 체크리스트 — 401 또는 403 반환 필수)
+curl -i -X POST https://n8n.j1hoon.store/mcp/oci-hub \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"curl-check","version":"1.0"}}}'
+
+# 2) Bearer 인증 후 MCP initialize 확인 (HTTP 200 기대)
+curl -sS -i -X POST https://n8n.j1hoon.store/mcp/oci-hub \
+  -H "Authorization: Bearer <MCP_BEARER_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"curl-check","version":"1.0"}}}'
+
+# 3) Bearer 인증 후 노출 Tool 3종 목록 확인 (tools/list)
+curl -sS -X POST https://n8n.j1hoon.store/mcp/oci-hub \
+  -H "Authorization: Bearer <MCP_BEARER_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
+```
+
+### Antigravity MCP 클라이언트 연결 설정
+Windows 로컬 `%USERPROFILE%\.gemini\config\mcp_config.json`의 `mcpServers`에 아래 항목을 추가하고 `<MCP_BEARER_TOKEN>`만 실제 발급 토큰으로 채운다.
+
+```json
+{
+  "mcpServers": {
+    "oci-n8n-hub": {
+      "serverUrl": "https://n8n.j1hoon.store/mcp/oci-hub",
+      "headers": {
+        "Authorization": "Bearer <MCP_BEARER_TOKEN>"
+      }
+    }
+  }
+}
+```

@@ -109,6 +109,9 @@ Internet
   * `SMART` (28초, `temp=0.2`): Gemini (`gemini-3.8-flash`, `thinkingLevel: medium` / `maxOutputTokens >= 4096`) → Groq (`openai/gpt-oss-120b`, `medium` / min `2048`) → OpenRouter (`:free`, `low` / min `2048`)
   * `EMBED` (15초): Cloudflare Workers AI (`/v1/embeddings`, `@cf/baai/bge-m3`) → Gemini Embedding API (`gemini-embedding-001`)
   * 단일 `Normalize Success` 노드에서 빈 응답(`EMPTY_RESPONSE`) 차단 및 `json_mode` 시 재호출 없는 마크다운/JSON 정제·파싱(`parsed_json`, `valid_json`, 원문 `content` 보존) 수행.
+* **원격 MCP 엔드포인트 (Step C-2):** `POST https://n8n.j1hoon.store/mcp/oci-hub` (`[C2] Remote MCP Server`, `mcpTrigger` v2.1 **Streamable HTTP** + `Bearer Auth` 필수)
+  * 보조 서브 워크플로 `[C2] MCP Tool Runner`를 통해 3개 Tool(`research_reference_url`, `distill_long_context`, `notify_discord`)을 노출한다.
+  * `research_reference_url`은 내부/사설/Tailscale(`100.64.0.0/10`)/메타데이터(`169.254.169.254`)/IPv6 내부 대역·비표준 포트·`3xx` 리다이렉트를 차단하고 12초 타임아웃 + 200KB/18K 상한으로 `n8n`(`1536m`) 메모리를 보호한다.
 * **프라이버시 경계선:** 무료 티어(Gemini·OpenRouter `:free` 등)는 입력 데이터가 모델 학습·개선에 활용될 수 있으므로 **공개·비민감 데이터 전용**으로 제한하며, Vaultwarden·시크릿·민감 로그 투입을 금지한다.
 
 ---
@@ -124,3 +127,4 @@ Internet
 | 2026-12-17 | Phase 5 (Step C-1) | Free Tier 6-Provider / 4-Lane `[Core] LLM Gateway` 및 `[C1] AI Notification Hub` (`/webhook/ai-hub`) 워크플로 템플릿·프라이버시 경계선 추가 |
 | 2026-12-18 | Phase 5 (Step C-1) | 5-Provider(Cerebras 제거)·Groq 무료 모델(`openai/gpt-oss-20b/120b`) 전환, 차등 타임아웃(15s/28s)·앞뒤 6,000자 절삭·단일 `Normalize Success`·Discord 원문 안전 폴백 리팩터링 |
 | 2026-12-18 | Phase 5 (Step C-1) | Mistral(`402` 차단) 제거 및 4-Provider(Gemini/Groq/Cloudflare/OpenRouter) 최종 확정, 제공사별 추론 토큰 방어(`reasoning_effort`/`reasoning`/`thinkingLevel` + 토큰 하한 보정) 반영 |
+| 2026-12-20 | Phase 5 (Step C-2) | `n8n 3.6.2` Streamable HTTP 원격 MCP 서버(`/mcp/oci-hub`, `Bearer Auth`) 및 SSRF 방어 기반 3종 Tool(`research_reference_url`, `distill_long_context`, `notify_discord`) 설계·템플릿 추가 |
