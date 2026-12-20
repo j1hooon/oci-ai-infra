@@ -113,7 +113,7 @@ Internet
 * **원격 MCP 엔드포인트 (Step C-2 / C-2.5):** `POST https://n8n.j1hoon.store/mcp/oci-hub` (`[C2] Remote MCP Server`, `mcpTrigger` v2.1 **Streamable HTTP** + `Bearer Auth` 필수)
   * 보조 서브 워크플로 `[C2] MCP Tool Runner`를 통해 3개 Tool(`research_reference_url`, `distill_long_context`, `notify_discord`)을, `[C2] Knowledge Runner`를 통해 2개 개인 RAG Tool(`save_knowledge`, `search_knowledge`)을 노출한다.
   * `research_reference_url`은 내부/사설/Tailscale(`100.64.0.0/10`)/메타데이터(`169.254.169.254`)/IPv6 내부 대역·비표준 포트·`3xx` 리다이렉트를 차단하고 12초 타임아웃 + 200KB/18K 상한으로 `n8n`(`1536m`) 메모리를 보호한다.
-  * 개인 지식 저장소(`infra/sql/knowledge_init.sql`)는 별도 벡터 DB 컨테이너 없이 기존 `coolify-db`(`postgres:15-alpine`, `pgvector` 미설치) 내 전용 DB(`knowledge`)·최소 권한 역할(`knowledge_app`)에 `JSONB` 임베딩 벡터를 저장하며, 모델·차원 일치 시 코사인(0.75)+키워드(0.25) 하이브리드 랭킹(불일치/장애 시 키워드 폴백)을 수행한다. 기존 `coolify-db` 일일 `pg_dumpall` 암호화 백업에 자동 포함된다.
+  * 개인 지식 저장소(`infra/sql/knowledge_init.sql`)는 별도 벡터 DB 컨테이너 없이 기존 `coolify-db`(`postgres:15-alpine`, `pgvector` 미설치) 내 전용 DB(`knowledge`)·최소 권한 역할(`knowledge_app`)에 `JSONB` 임베딩 벡터를 저장하며, 모델·차원 일치 시 코사인(0.75)+키워드(0.25) 하이브리드 랭킹(불일치/장애 시 키워드 폴백)을 수행한다. `scripts/backup_to_oci.sh` (`--profile main-arm`)의 일일 `knowledge-db.sql` 논리 덤프 및 암호화 `restic` 백업에 자동 포함된다.
 * **프라이버시 경계선:** 무료 티어(Gemini·OpenRouter `:free` 등)는 입력 데이터가 모델 학습·개선에 활용될 수 있으므로 **공개·비민감 데이터 전용**으로 제한하며, Vaultwarden·시크릿·민감 로그 투입을 금지한다.
 * **클라우드·IT 브리핑 대시보드 & 크롤러 (Step C-3, `apps/cloud-news/`):**
   * `node-worker-amd2`(`256m` 상한)에서 단일 컨테이너(`Python 3.12 + FastAPI + SQLite + React/Vite/Tailwind SPA`)로 실행하며, 호스트 Tailscale IP(`100.75.250.37:8080`)에만 바인딩하고 `node-main-arm`의 기존 `coolify-proxy`(Traefik v3.8 동적 설정 + Let's Encrypt) 및 Cloudflare Proxy(`Full (strict)`)로 `https://news.j1hoon.store`를 공개한다.

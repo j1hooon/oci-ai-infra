@@ -178,4 +178,4 @@ curl -sS -X POST "https://news.j1hoon.store/api/admin/run/track_b?dry_run=true" 
 
 ### 모니터링 및 백업 연동
 * **Uptime Kuma (`http://100.113.162.108:3001`):** HTTP(s) 모니터 추가 → `https://news.j1hoon.store/health` (키워드 `"status":"ok"`, 60초 간격).
-* **SQLite 백업:** `cloud-news-data` 볼륨의 `/data/cloud_news.db`는 크롤링 이력과 브리핑 아카이브가 누적되므로, 필요 시 호스트에서 `sqlite3 <mountpoint>/cloud_news.db ".backup ..."` 방식으로 백업할 수 있다.
+* **SQLite 백업 정책:** 백업 저장소 자격증명(OCI Customer Secret Key · `RESTIC_PASSWORD`) 노출 면적을 최소화하기 위해 `node-worker-amd2`는 자동 OCI `restic` 백업에서 **의도적으로 제외**하고 6시간 주기 디스크 감시만 유지한다(`cloud_news.db`는 재수집 가능한 크롤러 데이터). 필요 시 호스트에서 `sqlite3 <mountpoint>/cloud_news.db ".backup ..."`로 수동 스냅샷을 뜰 수 있다.

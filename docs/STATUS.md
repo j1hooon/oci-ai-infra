@@ -15,7 +15,7 @@
 | ARM OCPU / RAM | 2 / 12GB | 2 / 12GB | 0 / 0GB (Zero-Headroom) |
 | AMD Micro | 2대 | 2대 | 0대 |
 | Block Storage | 200GB | 200GB (100+50+50) | 0GB (Zero-Headroom) |
-| Object Storage | 10GB (보수적/PAYG Standard) | ~5.42MiB (`main-arm` 2.45MiB + `ops-amd1` 2.98MiB, 각 5스냅샷) | ~10GB |
+| Object Storage | 10GB (보수적/PAYG Standard) | ~15.18MiB (`main-arm` 6.51MiB + `ops-amd1` 8.67MiB, 각 9스냅샷) | ~10GB |
 | Object API 요청(월) | 50,000 | ~100 (일 1회 백업 / 주 1회 prune) | ~49,900 |
 | Outbound(월) | 10TB | ~0GB (Tailscale Exit Node 개통 — 지속 추적) | 10TB |
 
@@ -32,11 +32,11 @@
 | Cloud News (`cloud-news`) | `node-worker-amd2` | `100.75.250.37:8080` (Tailscale 전용, `node-main-arm` Traefik 동적 프록시 경유) | `https://news.j1hoon.store` | `cloud-news:1.0.0` (로컬 빌드) | amd64 | `256m` |
 
 ## Backups
-- 마지막 백업 성공: `2026-12-16 16:40 KST` (`ops-amd1` Beszel `data.db`·`id_ed25519` 포함 테스트 스냅샷 `c57098ad` 성공, `main-arm` 최신 `e6997df7`)
+- 마지막 백업 성공: `2026-12-20 21:47 KST` (`main-arm` `6215cf50` — `coolify-db.sql`·`knowledge-db.sql`·`proxy-dynamic/cloud-news.yaml`·`n8n`·`vaultwarden` 포함, `ops-amd1` `5cfa91df` — `uptime-kuma`·`beszel` 포함, `--group-by host,tags --prune` 정상 정리)
 - 마지막 복원 리허설: `2026-12-12` **성공** (격리 `/tmp/restore-drill`: Vaultwarden·n8n·Uptime Kuma SQLite `PRAGMA integrity_check = ok`, Coolify SQL 덤프 90개 테이블·`.env` `APP_KEY`·SSH 키 3개 확인 후 임시 폴더 정리)
 - 암호화 키 오프라인 보관 확인: Y (`RESTIC_PASSWORD`, Customer Secret Key, `N8N_ENCRYPTION_KEY`, Vaultwarden 2FA 복구 코드)
-- 백업 버킷: `oci-osaka-encrypted-backups` (`archives/` 30일 자동 만료 + 미완료 멀티파트 1일 정리, `restic/` 주 1회 `forget --prune`)
-- 자동화 크론: `node-main-arm` 02:30 KST(일요일 prune), `node-ops-amd1` 02:45 KST(일요일 prune), 3노드 공통 6시간마다 루트 디스크 >=80% Discord 경보
+- 백업 버킷: `oci-osaka-encrypted-backups` (`archives/` 30일 자동 만료 + 미완료 멀티파트 1일 정리, `restic/` 주 1회 `forget --group-by host,tags --prune`)
+- 자동화 크론: `node-main-arm` 02:30 KST(일요일 prune), `node-ops-amd1` 02:45 KST(일요일 prune), 3노드 공통 6시간마다 루트 디스크 >=80% Discord 경보 (`node-worker-amd2`는 백업 키 노출 최소화를 위해 OCI 백업 의도적 제외)
 - 하트비트·알림: Uptime Kuma Push(`Backup: node-main-arm`, `Backup: node-ops-amd1`) UP 수신 확인 + Discord Webhook 연동 완료
 
 ## Maintenance / Patch Window
@@ -87,3 +87,4 @@
 | 2026-12-20 | 5 (Step C-3) | `apps/cloud-news/{Dockerfile,.dockerignore,docker-compose.yml}`, `docs/runbooks/cloud-news.md`, `docs/architecture.md`, `docs/STATUS.md` | `node-worker-amd2` 원격 빌드(302s, 피크 RAM `566Mi`/Swap `214Mi`, OOM 없음)·Tailscale IP(`100.75.250.37:8080`) 단독 바인딩·`node-main-arm` 교차 접속 및 공인 8080 차단·유닛 테스트 6/6·실측 메모리 `69.68MiB/256MiB`·Cold Start baseline 검증 완료 |
 | 2026-12-20 | 5 (Step C-3) | `apps/cloud-news/app/{main.py,cli.py}`, `docs/runbooks/cloud-news.md`, `docs/architecture.md`, `docs/STATUS.md` | Step C-3 완료: `node-main-arm` `coolify-proxy` 동적 라우팅(`cloud-news.yaml` + Let's Encrypt `YR2`) 및 Cloudflare `Full (strict)` HTTPS 개통, `httpx` 웹후크 로그 차단(`0`건), Docker Compose `.env` `$` 치환 해결 후 `[Core] LLM Gateway`(`gemini-3.5-flash-lite`) 실제 요약 및 Discord 5줄 링크 알림 E2E(`48.85MiB/256MiB`) 통과 |
 | 2026-12-20 | 5 | `README.md`, `docs/STATUS.md` | 포트폴리오용 루트 `README.md` 전면 최신화(Mermaid 아키텍처, Phase 0~5 완료 시스템 요약, 엔지니어링 하이라이트, 실측 수치·문서 인덱스 반영, 민감 정보 비노출 검증) |
+| 2026-12-20 | 5 (백업 보강) | `scripts/backup_to_oci.sh`, `docs/runbooks/restore.md`, `docs/runbooks/cloud-news.md`, `docs/architecture.md`, `docs/STATUS.md`, `README.md` | `main-arm` 백업에 `knowledge-db.sql`(272KB)·Traefik 동적 라우트(`/data/coolify/proxy/dynamic/`) 추가 및 `restic forget --group-by host,tags` 버그 수정·2노드 배포·`--dry-run`/`--prune` 실측 검증(`15.18MiB`, 각 9스냅샷, Kuma Push 정상, `worker-amd2` 의도적 제외 문서화) |

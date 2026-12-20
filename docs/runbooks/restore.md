@@ -13,7 +13,7 @@ OCI Object Storage 버킷(`oci-osaka-encrypted-backups`)에 `restic`으로 일�
 
 따라서 `restic init` 실행 전에 반드시 `infra/storage_backup.tf`를 아래와 같이 조정한다(`make plan`으로 destroy 0건 확인 후 사용자 승인·적용):
 * `delete-expired-backups`: `object_name_filter { inclusion_prefixes = ["archives/"] }`를 추가해 독립 암호화 아카이브(`archives/tfstate/` 등)에만 30일 자동 삭제 적용
-* `restic/` 접두사 보존 관리: `scripts/backup_to_oci.sh --prune`의 주 1회 `restic forget --keep-daily 7 --keep-weekly 4 --prune`에 위임
+* `restic/` 접두사 보존 관리: `scripts/backup_to_oci.sh --prune`의 주 1회 `restic forget --group-by host,tags --keep-daily 7 --keep-weekly 4 --prune`에 위임 *(매 실행마다 `mktemp` 스테이징 경로가 달라지므로 `--group-by host,tags` 필수)*
 * `abort-incomplete-multipart-uploads` (1일): 버킷 전체 유지
 
 ---
@@ -128,6 +128,7 @@ sudo /usr/local/sbin/backup_to_oci.sh --profile ops-amd1
   ```
 * **`node-worker-amd2` (디스크 감시 전용 `/etc/cron.d/oci-disk-watch`):**
   * `/etc/oci-backup/backup.env`에 `DISCORD_WEBHOOK_URL`과 `DISK_WARN_PCT=80`만 넣고 `0 */6 * * * root /usr/local/sbin/backup_to_oci.sh --check-disk-only` 등록.
+  * **의도적 OCI 백업 제외 사유:** 외부 RSS/웹 피드를 수집하는 워커 노드(`node-worker-amd2`)에는 OCI Customer Secret Key 및 `RESTIC_PASSWORD`를 배치하지 않아 백업 저장소 자격증명 노출 면적을 최소화한다. (`cloud_news.db`는 재수집 가능한 캐시·아카이브 성격)
 * **로그 로테이션 (`/etc/logrotate.d/oci-backup`):** `/var/log/oci-backup.log` 주간 로테이션, 4주 보관, `compress`.
 
 ---
@@ -185,12 +186,16 @@ N8N_DB="$(find "$DRILL_DIR" -name database.sqlite | head -n 1)"
 test -n "$N8N_DB"
 echo "n8n integrity: $(sqlite3 "$N8N_DB" "PRAGMA integrity_check;")"
 
-# 3. Coolify SQL 덤프 및 .env(APP_KEY 존재 여부만 확인, 값은 출력 금지!)
+# 3. Coolify / Knowledge SQL 덤프, Traefik 동적 라우트 및 .env(APP_KEY 존재 여부만 확인, 값은 출력 금지!)
 COOLIFY_SQL="$(find "$DRILL_DIR" -name coolify-db.sql | head -n 1)"
+KNOWLEDGE_SQL="$(find "$DRILL_DIR" -name knowledge-db.sql | head -n 1)"
+NEWS_ROUTE="$(find "$DRILL_DIR" -path "*/proxy-dynamic/cloud-news.yaml" | head -n 1)"
 COOLIFY_ENV="$(find "$DRILL_DIR" -path "*/coolify/.env" | head -n 1)"
 test -s "$COOLIFY_SQL"
+test -s "$KNOWLEDGE_SQL"
+test -s "$NEWS_ROUTE"
 grep -q "^APP_KEY=" "$COOLIFY_ENV"
-echo "Coolify SQL bytes: $(wc -c < "$COOLIFY_SQL"), APP_KEY present: YES"
+echo "Coolify SQL: $(wc -c < "$COOLIFY_SQL")B, Knowledge SQL: $(wc -c < "$KNOWLEDGE_SQL")B, cloud-news.yaml: OK, APP_KEY present: YES"
 '
 ```
 * `node-ops-amd1`도 동일하게 격리 복원 후 `sqlite3 ... "PRAGMA integrity_check;"`가 `ok`인지 확인한다.
@@ -206,8 +211,8 @@ echo "Coolify SQL bytes: $(wc -c < "$COOLIFY_SQL"), APP_KEY present: YES"
 3. **Coolify 복구 (`node-main-arm`):**
    * `restic restore latest --target /tmp/dr-restore`
    * Coolify 공식 설치(`DOCKER_ADDRESS_POOL_BASE="172.20.0.0/16"`, 동일 버전) → 컨테이너 중지(`docker compose -f /data/coolify/source/docker-compose.yml -f /data/coolify/source/docker-compose.prod.yml down`)
-   * `/data/coolify/source/.env`(원본 `APP_KEY` 포함) 및 `/data/coolify/ssh` 복원
-   * `coolify-db`만 먼저 기동 후 `coolify-db.sql` 복원(`psql -U coolify -d coolify < coolify-db.sql`) → 전체 스택 기동
+   * `/data/coolify/source/.env`(원본 `APP_KEY` 포함), `/data/coolify/ssh`, `/data/coolify/proxy/dynamic/`(`proxy-dynamic/*` → `cloud-news.yaml` 등) 복원
+   * `coolify-db`만 먼저 기동 후 `coolify-db.sql` 복원(`psql -U coolify -d coolify < coolify-db.sql`), 이어서 `knowledge_app` 역할/`knowledge` DB 생성 후 `knowledge-db.sql` 복원(`psql -U coolify -d knowledge < knowledge-db.sql`) → 전체 스택 기동
 4. **Vaultwarden · n8n · Uptime Kuma 복구:**
    * 각 서비스 컨테이너 중지 → `restic`으로 복원한 `db.sqlite3`/`attachments/`/`rsa_key*`, `database.sqlite`, `kuma.db`를 대상 Docker 볼륨 마운트 경로에 복사(기존 `-wal`/`-shm` 잔여 파일 삭제 필수!) → 소유권 확인 후 컨테이너 기동 및 `/alive`·`/healthz` 확인
 5. **정리:** `/tmp/dr-restore` 완전 삭제(`rm -rf`).

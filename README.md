@@ -56,7 +56,7 @@ flowchart TB
   Kuma -.->|"Health"| WORKER
   Beszel -.->|"Metrics over Tailscale"| ARM
   Beszel -.->|"Metrics over Tailscale"| WORKER
-  ARM -->|"Nightly restic + pg_dumpall"| OCI
+  ARM -->|"Nightly restic + pg_dump"| OCI
   OPS -->|"Nightly restic"| OCI
 ```
 
@@ -67,7 +67,7 @@ flowchart TB
 | 영역 | 구성 요소 | 핵심 설계 및 운영 수치 |
 |---|---|---|
 | **멀티노드 인프라 & 네트워크/보안** | Terraform (`infra/`), OCI VCN/IGW/Security List, Cloudflare Proxy(`Full strict`), Coolify, Vaultwarden, Tailscale | • 총 자원: **ARM 2 OCPU / 12GB** + **AMD Micro 2대(각 1GB + 2GB Swap)** + **Boot 200GB(100+50+50, Zero-Headroom)**<br>• 전 인스턴스 `prevent_destroy = true` + `ignore_changes(source_id)` 재생성 차단<br>• SSH(22) `admin_cidr` 제한, Coolify(`8000`/`6001`/`6002`)·Kuma(`3001`)·Beszel(`8090`/`45876`)·`cloud-news`(`8080`) **공인 포트 전면 비노출** |
-| **관측성 & 암호화 백업** | Beszel Hub & 3노드 Agent, Uptime Kuma, `restic` AES-256, OCI Object Storage | • 모든 컨테이너 고정 버전 태그(`:latest` 금지), `mem_limit`/`memswap_limit`/`healthcheck`/`json-file` `10m×3` 로그 로테이션 강제<br>• `restic` 일일 암호화 백업(SQLite `.backup` + `pg_dumpall` + Coolify `.env`/SSH 키) + 주간 `prune` + **격리 복원 리허설(`PRAGMA integrity_check=ok`) 검증 완료**<br>• Uptime Kuma Push 백업 하트비트 + 3노드 6시간 주기 디스크 `>=80%` Discord 경보 |
+| **관측성 & 암호화 백업** | Beszel Hub & 3노드 Agent, Uptime Kuma, `restic` AES-256, OCI Object Storage | • 모든 컨테이너 고정 버전 태그(`:latest` 금지), `mem_limit`/`memswap_limit`/`healthcheck`/`json-file` `10m×3` 로그 로테이션 강제<br>• `restic` 일일 암호화 백업(SQLite `.backup` + `coolify`/`knowledge` `pg_dump` + Coolify `.env`/SSH 키/Traefik 동적 라우트) + 주간 `forget --group-by host,tags --prune` + **격리 복원 리허설(`PRAGMA integrity_check=ok`) 검증 완료**<br>• Uptime Kuma Push 백업 하트비트 + 3노드 6시간 주기 디스크 `>=80%` Discord 경보 (`node-worker-amd2`는 백업 키 노출 최소화를 위해 디스크 감시만 유지) |
 | **AI 라우팅 & 개인 지식 저장소** | `[Core] LLM Gateway`, `[C1] AI Notification Hub`, `[C2] Remote MCP Server` (`oci-n8n-hub`), `PostgreSQL 15` | • **100% 무료 4-Provider(Gemini · Groq · Cloudflare Workers AI · OpenRouter) / 4-Lane(`FAST`/`LONG`/`SMART`/`EMBED`)** 자동 폴백, 차등 타임아웃(`15s`/`28s`), 제공사별 추론 토큰 소진(`EMPTY_RESPONSE`) 방어<br>• Streamable HTTP(`mcpTrigger` v2.1 + Bearer Auth) 원격 MCP 5종(`research_reference_url` SSRF 방어, `distill_long_context`, `notify_discord`, `save_knowledge`, `search_knowledge`)<br>• 별도 벡터 DB 없이 기존 `coolify-db`(`PostgreSQL 15`) 전용 `knowledge` DB에 **`JSONB` 임베딩(`@cf/baai/bge-m3` 1024차원) + 코사인(0.75)/키워드(0.25) 하이브리드 RAG** 구현 |
 | **`cloud-news` (`news.j1hoon.store`)** | `Python 3.12 + FastAPI + SQLite WAL`, `React + TypeScript + Vite + Tailwind + shadcn/ui` | • 단일 컨테이너 풀스택 앱(`node-worker-amd2` 배치, `256m` 상한 / **실측 `~49MiB`**)<br>• **트랙 A(8개 피드, 6시간 주기):** prerelease 제외, 신규 보안/릴리스만 `/releases/{id}` 발행 + 짧은 Discord 링크 알림<br>• **트랙 B(5개 피드, 매일 08:00 KST):** 저신호(리전 확장·PR) 제거 → n8n `/webhook/llm-json`으로 고신호 5선 큐레이션 → `/briefings/{YYYY-MM-DD}` 발행 + 5줄 Discord 링크<br>• Cold Start `baseline` 과거 폭탄 발송 차단, 공개 읽기 API + Bearer 보호 쓰기 API(`/api/admin/*`) |
 
@@ -77,7 +77,7 @@ flowchart TB
 
 * **저사양 노드(`952MiB` RAM) 멀티스테이지 빌드 OOM 회피 & 경량 런타임:** `node-worker-amd2`(`E2.1.Micro`)에서 React/Vite 빌드가 OOM으로 중단되지 않도록 2GB Swap 선행 구성과 `Dockerfile` Stage 1 `NODE_OPTIONS="--max-old-space-size=512"`를 적용해 **피크 RAM `566MiB` / Swap `214MiB`로 OOM 0회 빌드**를 달성했고, 런타임은 비루트 `uvicorn --workers 1` 단일 프로세스로 **`~49MiB`**(`256MiB` 상한 대비 19%)를 유지합니다.
 * **공인 포트 무개방 멀티노드 프록시 연동:** `cloud-news`를 워커 노드의 Tailscale 사설망 IP(`:8080`)에만 바인딩하고 `node-main-arm` 기존 `coolify-proxy`(Traefik v3.8)의 동적 파일 프로바이더(`--providers.file.watch=true`)로 라우팅해, 추가 터널 컨테이너나 OCI Security List 포트 개방 없이 `Let's Encrypt` + Cloudflare `Full (strict)` HTTPS를 무중단 개통했습니다.
-* **추가 벡터 DB 없는 경량 하이브리드 RAG 설계:** `pgvector`가 없는 기존 `coolify-db`(`postgres:15-alpine`)를 교체하거나 별도 벡터 DB 컨테이너를 띄우지 않고, 전용 `knowledge` DB·최소 권한 역할(`knowledge_app`) + `JSONB` 임베딩 벡터 기반 코사인/키워드 하이브리드 검색으로 메모리 오버헤드 0 및 기존 일일 `pg_dumpall` 암호화 백업 자동 포함을 달성했습니다.
+* **추가 벡터 DB 없는 경량 하이브리드 RAG 설계:** `pgvector`가 없는 기존 `coolify-db`(`postgres:15-alpine`)를 교체하거나 별도 벡터 DB 컨테이너를 띄우지 않고, 전용 `knowledge` DB·최소 권한 역할(`knowledge_app`) + `JSONB` 임베딩 벡터 기반 코사인/키워드 하이브리드 검색으로 메모리 오버헤드 0 및 일일 `knowledge-db.sql` 암호화 백업 자동 포함을 달성했습니다.
 * **로그 민감 경로 차단 및 Docker Compose `.env` `$` 변수 치환 해결:** E2E 점검 중 `httpx` 기본 `INFO` 로거가 컨테이너 stdout에 Discord Webhook 경로를 남기는 문제를 포착해 로거 레벨을 `WARNING`으로 상향(`DISCORD_WEBHOOK_URL_IN_LOGS=0`)했고, Docker Compose v2가 `.env` 내 따옴표 없는 `$` 문자열을 환경변수로 치환해 n8n Webhook `403`을 유발한 원인을 진단·해결(작은따옴표 리터럴 고정 + 신규 내부 시크릿 `openssl rand -hex 32` 표준화)한 뒤 `oci-n8n-hub` 트러블슈팅 카드로 자산화했습니다.
 * **IaC·에이전트 협업용 자동 정적 가드레일 (`scripts/verify.sh`):** 금지 유료 리소스, 허용 외 Shape, `VPU > 10`, `ignore_changes` 누락, 관리 포트/SSH 전체 공개, 시크릿 패턴, LF 줄바꿈, Compose `mem_limit`/고정 태그, Terraform Plan JSON 자원 합계 및 `destroy/replace` 0건을 단일 명령(`make verify`)으로 검증합니다.
 

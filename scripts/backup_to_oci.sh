@@ -4,7 +4,7 @@
 # 설계 기준 (AGENTS.md 2.1·2.3, oci-gotchas.md 9장, ADR-0001 PAYG):
 # - 클라이언트 측 AES-256 암호화 + 중복 제거(restic)로 Standard 10GB / 월 API 50,000건 한도를 준수한다.
 # - SQLite DB(Vaultwarden, n8n, Uptime Kuma)는 단순 복사 금지 → `sqlite3 ... ".backup ..."` 온라인 스냅샷 사용.
-# - Coolify DB는 `pg_dump`로 정합성 있는 논리 백업을 수행하고 `/data/coolify/source/.env`·SSH 키를 함께 백업한다.
+# - Coolify Postgres는 `coolify`·`knowledge` DB를 `pg_dump`로 논리 백업하고 `/data/coolify/source/.env`·SSH 키·Traefik 동적 라우트(`/data/coolify/proxy/dynamic/`)를 함께 백업한다.
 # - 백업은 일 1회, `restic forget --prune`은 주 1회(--prune)만 실행해 S3 API 요청 수를 최소화한다.
 # - 성공 시 Uptime Kuma Push 하트비트 전송, 실패 또는 루트 디스크 >=80% 시 Discord Webhook 경보 발송.
 # - 모든 인증 정보는 /etc/oci-backup/backup.env(600) 및 /etc/oci-backup/restic-password(600)에서만 읽는다.
@@ -247,19 +247,30 @@ resolve_volume_mountpoint() {
 }
 
 stage_main_arm() {
-  # 1. Coolify Postgres 덤프 및 핵심 설정·SSH 키
-  CURRENT_STEP="Coolify DB 덤프 및 설정 스테이징"
+  # 1. Coolify Postgres 덤프(coolify + knowledge DB) 및 핵심 설정·SSH 키·Traefik 동적 라우트
+  CURRENT_STEP="Coolify/Knowledge DB 덤프 및 설정 스테이징"
   mkdir -p "${STAGE_DIR}/coolify"
   log "Coolify Postgres DB 논리 덤프 중..."
   docker exec coolify-db sh -c 'pg_dump -U "${POSTGRES_USER:-coolify}" "${POSTGRES_DB:-coolify}"' \
     > "${STAGE_DIR}/coolify/coolify-db.sql"
   [ -s "${STAGE_DIR}/coolify/coolify-db.sql" ] || { echo "오류: coolify-db.sql 이 비어 있습니다." >&2; exit 1; }
 
+  # Step C-2.5 개인 RAG 지식 DB(`knowledge`)가 존재하면 함께 논리 덤프
+  if [ "$(docker exec coolify-db sh -c 'psql -U "${POSTGRES_USER:-coolify}" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='\''knowledge'\''"')" = "1" ]; then
+    log "Knowledge Postgres DB 논리 덤프 중..."
+    docker exec coolify-db sh -c 'pg_dump -U "${POSTGRES_USER:-coolify}" knowledge' \
+      > "${STAGE_DIR}/coolify/knowledge-db.sql"
+    [ -s "${STAGE_DIR}/coolify/knowledge-db.sql" ] || { echo "오류: knowledge-db.sql 이 비어 있습니다." >&2; exit 1; }
+  fi
+
   for p in /data/coolify/source/.env /data/coolify/source/docker-compose.yml /data/coolify/source/docker-compose.prod.yml; do
     [ -f "$p" ] && cp -a "$p" "${STAGE_DIR}/coolify/"
   done
   if [ -d /data/coolify/ssh ]; then
     cp -a /data/coolify/ssh "${STAGE_DIR}/coolify/ssh"
+  fi
+  if [ -d /data/coolify/proxy/dynamic ]; then
+    cp -a /data/coolify/proxy/dynamic "${STAGE_DIR}/coolify/proxy-dynamic"
   fi
 
   # 2. Vaultwarden SQLite 온라인 백업 + 첨부·키 파일
@@ -350,8 +361,10 @@ restic "${BACKUP_ARGS[@]}"
 if [ "$DO_PRUNE" -eq 1 ]; then
   CURRENT_STEP="restic forget --prune (주간 정리)"
   log "주간 스냅샷 보존 정책 적용 중 (일간 7개 / 주간 4개 유지)..."
+  # 매 실행마다 mktemp 스테이징 경로가 달라지므로 --group-by host,tags 를 명시해야 보존 정책이 정상 작동한다.
   PRUNE_ARGS=(
     forget
+    --group-by "host,tags"
     --host "$PROFILE"
     --tag "$PROFILE"
     --keep-daily 7
