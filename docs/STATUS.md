@@ -1,6 +1,6 @@
 # STATUS
 - Last updated: 2026-12-20
-- Current Phase: 5 진행 중 (Step A Cloudflare Proxy + Step B Beszel + Step C-1 + Step C-2 + Step C-2.5 완료, Step C-3 `cloud-news` `node-worker-amd2` 원격 배포·유닛 테스트·Cold Start baseline 검증 완료(`100.75.250.37:8080`), 남은 작업: `.env` 시크릿 주입 + Cloudflare Tunnel `news.j1hoon.store` 연결)
+- Current Phase: 5 완료 (Step A Cloudflare Proxy + Step B Beszel + Step C-1 4-Provider LLM Gateway/AI Hub + Step C-2 원격 MCP 3종 + Step C-2.5 개인 RAG 지식 저장소 + Step C-3 `https://news.j1hoon.store` 클라우드·IT 크롤러·모던 브리핑 대시보드·실제 LLM 요약·Discord 링크 알림 E2E 전체 완료)
 
 ## Nodes
 | Node | Shape | OCPU | RAM | Disk(limit/used) | Public IP | Tailscale IP | 역할 |
@@ -29,7 +29,7 @@
 | Coolify (+ Traefik v3.8) | `node-main-arm` | `100.80.50.100:8000` (Tailscale 전용), `80`/`443` 공개 | - | `coollabsio/coolify:4.7.10` | arm64 | Coolify 관리 스택 |
 | n8n | `node-main-arm` | `5678` (내부, Traefik 경유) | `https://n8n.j1hoon.store` | `n8nio/n8n:3.6.2` | arm64 | `1536m` |
 | Vaultwarden | `node-main-arm` | `80` (내부, Traefik 경유) | `https://vault.j1hoon.store` | `vaultwarden/server:1.37.5` | arm64 | `512m` |
-| Cloud News (`cloud-news`) | `node-worker-amd2` | `100.75.250.37:8080` (Tailscale 전용, Tunnel 연결 예정) | `https://news.j1hoon.store` (예정) | `cloud-news:1.0.0` (로컬 빌드) | amd64 | `256m` |
+| Cloud News (`cloud-news`) | `node-worker-amd2` | `100.75.250.37:8080` (Tailscale 전용, `node-main-arm` Traefik 동적 프록시 경유) | `https://news.j1hoon.store` | `cloud-news:1.0.0` (로컬 빌드) | amd64 | `256m` |
 
 ## Backups
 - 마지막 백업 성공: `2026-12-16 16:40 KST` (`ops-amd1` Beszel `data.db`·`id_ed25519` 포함 테스트 스냅샷 `c57098ad` 성공, `main-arm` 최신 `e6997df7`)
@@ -85,3 +85,4 @@
 | 2026-12-20 | 5 (Step C-2.5) | `AGENTS.md`, `docs/runbooks/n8n-mcp.md`, `docs/STATUS.md` | `oci-n8n-hub` 개인 지식 저장소 운영 규칙(`AGENTS.md` 9장)·월간 유지보수 SQL(`n8n-mcp.md`) 추가 및 기본 개발 스택·UI 디자인 가이드 카드 2건 적재·검색 검증 |
 | 2026-12-20 | 5 (Step C-3) | `apps/cloud-news/*`, `workflows/n8n/c3-llm-json-webhook.json`, `docs/runbooks/cloud-news.md`, `workflows/n8n/README.md`, `docs/architecture.md`, `docs/STATUS.md`, `.gitignore`, `scripts/verify.sh` | Step C-3 `news.j1hoon.store` 단일 컨테이너 풀스택(FastAPI+SQLite+React/Vite/Tailwind) 크롤러·브리핑 대시보드, n8n 동기 JSON Webhook 브릿지, OOM 안전 멀티스테이지 Dockerfile(`256m`) 구현 및 로컬 빌드·테스트 검증 완료 |
 | 2026-12-20 | 5 (Step C-3) | `apps/cloud-news/{Dockerfile,.dockerignore,docker-compose.yml}`, `docs/runbooks/cloud-news.md`, `docs/architecture.md`, `docs/STATUS.md` | `node-worker-amd2` 원격 빌드(302s, 피크 RAM `566Mi`/Swap `214Mi`, OOM 없음)·Tailscale IP(`100.75.250.37:8080`) 단독 바인딩·`node-main-arm` 교차 접속 및 공인 8080 차단·유닛 테스트 6/6·실측 메모리 `69.68MiB/256MiB`·Cold Start baseline 검증 완료 |
+| 2026-12-20 | 5 (Step C-3) | `apps/cloud-news/app/{main.py,cli.py}`, `docs/runbooks/cloud-news.md`, `docs/architecture.md`, `docs/STATUS.md` | Step C-3 완료: `node-main-arm` `coolify-proxy` 동적 라우팅(`cloud-news.yaml` + Let's Encrypt `YR2`) 및 Cloudflare `Full (strict)` HTTPS 개통, `httpx` 웹후크 로그 차단(`0`건), Docker Compose `.env` `$` 치환 해결 후 `[Core] LLM Gateway`(`gemini-3.5-flash-lite`) 실제 요약 및 Discord 5줄 링크 알림 E2E(`48.85MiB/256MiB`) 통과 |

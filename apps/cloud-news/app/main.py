@@ -27,6 +27,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         level=getattr(logging, cfg.log_level, logging.INFO),
         format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
     )
+    # Prevent httpx from logging sensitive webhook URLs (e.g. Discord webhook token) at INFO level
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
     db = Database(cfg.db_path)
     scheduler = BackgroundScheduler(db, cfg)
 

@@ -11,8 +11,8 @@
        │ (Track A: 6h / Track B: Daily 08:00 KST)
        ▼
 [node-worker-amd2: cloud-news (Python 3.12 + FastAPI + SQLite + React SPA)]
-  ├─ 100.75.250.37:8080 (Tailscale IP 전용 바인딩 — 공인 포트 미노출)
-  ├─ Cloudflare Tunnel (cloudflared) ──► https://news.j1hoon.store
+  ├─ 100.75.250.37:8080 (Tailscale IP 전용 바인딩 — 공인 8080 포트 미노출)
+  ├─ Cloudflare Proxy (Full strict) → node-main-arm coolify-proxy (Traefik v3.8 + Let's Encrypt) ──► https://news.j1hoon.store
   ├─ POST https://n8n.j1hoon.store/webhook/llm-json ([C3] LLM JSON Webhook → [Core] LLM Gateway)
   └─ Discord Webhook (짧은 헤드라인 + https://news.j1hoon.store/... 링크만 발송)
 ```
@@ -53,7 +53,8 @@
 
 ## 3. 환경변수 (`apps/cloud-news/.env`)
 
-`.env.example`을 복사해 `.env`를 생성하고 권한을 `600`으로 잠근다(Git 커밋 절대 금지).
+`.env.example`을 복사해 `.env`를 생성하고 권한을 `600`으로 잠근다(Git 커밋 절대 금지).  
+*(주의: Docker Compose v2는 `.env` 내 따옴표 없는 `$VAR` 패턴을 환경변수로 치환한다. 시크릿에 `$`가 포함되어 있으면 반드시 작은따옴표 `'...'`로 감싸고, 신규 내부 시크릿은 `openssl rand -hex 32` 영숫자 전용 발급을 권장한다.)*
 
 | 변수명 | 기본값 / 예시 | 설명 |
 |---|---|---|
@@ -75,9 +76,9 @@
 
 ## 4. 배포 방법
 
-### 권장안 A: `node-worker-amd2` 단독 배포 + Cloudflare Tunnel (`news.j1hoon.store`)
+### 채택안 A (현재 운영): `node-worker-amd2` 단독 배포 + `node-main-arm` Coolify Traefik 동적 프록시 재사용
 
-OCI Security List에 `8080` 포트를 열지 않고, `cloud-news`는 `node-worker-amd2`의 **Tailscale IP(`100.75.250.37:8080`)**에만 바인딩한다. (`node-worker-amd2`에 이미 `/etc/sysctl.d/99-nonlocal-bind.conf`가 적용되어 있어 재부팅 시에도 안전하다.) 이렇게 하면 `cloudflared`를 `node-worker-amd2` 또는 `node-main-arm` 어느 노드에 두어도 `http://100.75.250.37:8080`으로 502 없이 연결되며, Tailscale 연결 기기에서도 즉시 대시보드를 미리 확인할 수 있다.
+추가 `cloudflared` 데몬/컨테이너나 OCI Security List 포트 개방 없이, `cloud-news`는 `node-worker-amd2`의 **Tailscale IP(`100.75.250.37:8080`)**에만 바인딩하고(`99-nonlocal-bind.conf` 적용됨), 기존 `node-main-arm`의 `coolify-proxy`(Traefik v3.8) 동적 파일 프로바이더로 `https://news.j1hoon.store`를 라우팅한다.
 
 1. **소스 배치 및 `.env` 생성 (`node-worker-amd2`):**
    ```bash
@@ -89,25 +90,54 @@ OCI Security List에 `8080` 포트를 열지 않고, `cloud-news`는 `node-worke
    nano .env
    ```
 2. **OOM 안전 빌드 및 기동:**
-   * `Dockerfile`에 `NODE_OPTIONS="--max-old-space-size=512"`가 이미 고정되어 있어 `node-worker-amd2`(RAM 1GB + Swap 2GB)에서 바로 빌드할 수 있다. (1/8 OCPU 특성상 최초 빌드는 3~5분 소요 가능)
-   * 더 빠른 빌드가 필요하면 로컬 PC 또는 GitHub Actions에서 `linux/amd64` 이미지를 빌드해 `docker save | ssh ... docker load` 또는 GHCR로 배포할 수 있다.
+   * `Dockerfile`에 `NODE_OPTIONS="--max-old-space-size=512"`가 이미 고정되어 있어 `node-worker-amd2`(RAM 1GB + Swap 2GB)에서 바로 빌드할 수 있다(최초 빌드 약 5분, 피크 RAM ~566Mi / Swap ~214Mi).
    ```bash
    cd /opt/stacks/cloud-news
-   docker compose build
-   docker compose up -d
+   docker compose up -d --build
    docker compose ps
    ```
 3. **Tailscale 헬스 및 바인딩 확인:**
    ```bash
    curl -sS http://100.75.250.37:8080/health | jq .
-   ss -tulpn | grep 8080   # 100.75.250.37:8080 만 리스닝 확인 (0.0.0.0 금지)
+   sudo ss -tulpn | grep 8080   # 100.75.250.37:8080 만 리스닝 확인 (0.0.0.0 금지)
    ```
-4. **Cloudflare Tunnel (`news.j1hoon.store`) 연결:**
-   * Cloudflare Zero Trust 대시보드 → **Networks → Tunnels → Create a tunnel (`Cloudflared`)** → 이름 예: `oci-worker-amd2` (또는 `node-main-arm` 호스팅 터널).
-   * **Public Hostname** 추가:
-     * Subdomain: `news`, Domain: `j1hoon.store`
-     * Service Type: `HTTP`, URL: `100.75.250.37:8080`
-   * 선택한 노드(`node-worker-amd2` 또는 `node-main-arm`)에 `cloudflared` 서비스(또는 고정 태그 컨테이너) 설치 후 토큰 연결 → `https://news.j1hoon.store/health` `200 OK` 확인.
+4. **Cloudflare DNS 및 `node-main-arm` Traefik 동적 라우팅 적용:**
+   * Cloudflare DNS: `news` A 레코드 → `129.225.177.43` (`node-main-arm` 공인 IP), **Proxied(주황 구름)**, `Full (strict)`.
+   * `node-main-arm`에 `/data/coolify/proxy/dynamic/cloud-news.yaml` 생성(`chmod 644`, `coolify-proxy`의 `--providers.file.watch=true`로 무중단 자동 반영, 기존 `n8n`·`vault` 무영향):
+     ```yaml
+     http:
+       routers:
+         cloud-news-http:
+           entryPoints:
+             - http
+           rule: "Host(`news.j1hoon.store`)"
+           middlewares:
+             - cloud-news-redirect-https
+           service: cloud-news-svc
+         cloud-news-https:
+           entryPoints:
+             - https
+           rule: "Host(`news.j1hoon.store`)"
+           middlewares:
+             - cloud-news-compress
+           service: cloud-news-svc
+           tls:
+             certResolver: letsencrypt
+       middlewares:
+         cloud-news-redirect-https:
+           redirectScheme:
+             scheme: https
+             permanent: true
+         cloud-news-compress:
+           compress: {}
+       services:
+         cloud-news-svc:
+           loadBalancer:
+             passHostHeader: true
+             servers:
+               - url: "http://100.75.250.37:8080"
+     ```
+   * Let's Encrypt HTTP-01 인증서 자동 발급 후 `https://news.j1hoon.store/health` `200 OK` 확인.
 
 ### 대안 B: Coolify Git 배포 (`node-main-arm` 또는 원격 서버)
 

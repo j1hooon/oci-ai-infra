@@ -19,6 +19,8 @@ async def _run(args: argparse.Namespace) -> int:
         level=getattr(logging, settings.log_level, logging.INFO),
         format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
     )
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
 
     db_path = ":memory:" if args.dry_run and args.ephemeral_db else settings.db_path
     db = Database(db_path)
