@@ -80,6 +80,7 @@ Internet
 | `http://100.113.162.108:3001` | `node-ops-amd1` | Uptime Kuma (`3001`) | **Tailscale IP 전용 바인딩** (공인 미노출) | `stacks/ops-amd1/docker-compose.yml` |
 | `http://100.113.162.108:8090` | `node-ops-amd1` | Beszel Hub (`8090`) | **Tailscale IP 전용 바인딩** (공인 미노출) | `stacks/ops-amd1/docker-compose.yml` (`henrygd/beszel:0.21.2`) |
 | `100.x.x.x:45876` | 전 노드 | Beszel Agent (`45876`) | **Tailscale IP 전용 리스닝** + Docker 소켓 `:ro` | `stacks/{ops-amd1,main-arm/beszel-agent,worker-amd2}/` |
+| `news.j1hoon.store` (배포 예정) | `node-worker-amd2` | `cloud-news` (`127.0.0.1:8080`) | 공개 읽기 (Cloudflare Tunnel 경유, 쓰기 API Bearer 보호) | `apps/cloud-news/` (`256m`, SQLite + React SPA, `/webhook/llm-json` 연동) |
 
 ---
 
@@ -114,6 +115,9 @@ Internet
   * `research_reference_url`은 내부/사설/Tailscale(`100.64.0.0/10`)/메타데이터(`169.254.169.254`)/IPv6 내부 대역·비표준 포트·`3xx` 리다이렉트를 차단하고 12초 타임아웃 + 200KB/18K 상한으로 `n8n`(`1536m`) 메모리를 보호한다.
   * 개인 지식 저장소(`infra/sql/knowledge_init.sql`)는 별도 벡터 DB 컨테이너 없이 기존 `coolify-db`(`postgres:15-alpine`, `pgvector` 미설치) 내 전용 DB(`knowledge`)·최소 권한 역할(`knowledge_app`)에 `JSONB` 임베딩 벡터를 저장하며, 모델·차원 일치 시 코사인(0.75)+키워드(0.25) 하이브리드 랭킹(불일치/장애 시 키워드 폴백)을 수행한다. 기존 `coolify-db` 일일 `pg_dumpall` 암호화 백업에 자동 포함된다.
 * **프라이버시 경계선:** 무료 티어(Gemini·OpenRouter `:free` 등)는 입력 데이터가 모델 학습·개선에 활용될 수 있으므로 **공개·비민감 데이터 전용**으로 제한하며, Vaultwarden·시크릿·민감 로그 투입을 금지한다.
+* **클라우드·IT 브리핑 대시보드 & 크롤러 (Step C-3, `apps/cloud-news/`):**
+  * `node-worker-amd2`(`256m` 상한)에서 단일 컨테이너(`Python 3.12 + FastAPI + SQLite + React/Vite/Tailwind SPA`)로 실행하며, 호스트 `127.0.0.1:8080`에만 바인딩하고 Cloudflare Tunnel로 `https://news.j1hoon.store`를 공개한다.
+  * 검증된 13개 피드(트랙 A 8개: 6시간 주기 보안/릴리스 알림, 트랙 B 5개: 매일 08:00 KST 고신호 핵심 5건 브리핑)를 수집하며, LLM 키 중복 저장 없이 `[C3] LLM JSON Webhook`(`/webhook/llm-json`)으로 `[Core] LLM Gateway`를 재사용하고 Discord에는 짧은 헤드라인과 대시보드 링크만 발송한다. (`coolify-db/knowledge` 자동 적재 금지)
 
 ---
 
@@ -130,3 +134,4 @@ Internet
 | 2026-12-18 | Phase 5 (Step C-1) | Mistral(`402` 차단) 제거 및 4-Provider(Gemini/Groq/Cloudflare/OpenRouter) 최종 확정, 제공사별 추론 토큰 방어(`reasoning_effort`/`reasoning`/`thinkingLevel` + 토큰 하한 보정) 반영 |
 | 2026-12-20 | Phase 5 (Step C-2) | `n8n 3.6.2` Streamable HTTP 원격 MCP 서버(`/mcp/oci-hub`, `Bearer Auth`) 및 SSRF 방어 기반 3종 Tool(`research_reference_url`, `distill_long_context`, `notify_discord`) 설계·템플릿 추가 |
 | 2026-12-20 | Phase 5 (Step C-2.5) | 기존 `coolify-db`(`postgres:15-alpine`) 전용 `knowledge` DB(`JSONB` 벡터 + 하이브리드 검색) 기반 개인 RAG MCP Tool 2종(`save_knowledge`, `search_knowledge`) 스키마·워크플로 추가 |
+| 2026-12-20 | Phase 5 (Step C-3) | `news.j1hoon.store` 단일 컨테이너 풀스택 크롤러·브리핑 대시보드(`apps/cloud-news/`, `256m`, Cloudflare Tunnel) 및 동기 JSON 요약 브릿지(`workflows/n8n/c3-llm-json-webhook.json`) 설계·구현 |

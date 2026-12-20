@@ -21,3 +21,14 @@ infra/scripts/retry_apply.log
 Thumbs.db
 .idea/
 .vscode/
+
+# App build & runtime artifacts (apps/)
+node_modules/
+apps/cloud-news/web/dist/
+*.tsbuildinfo
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.db
+*.db-wal
+*.db-shm

@@ -212,7 +212,8 @@ PEM_PAT='-----BEGIN [A-Z ]*PRIV''ATE KEY-----'
 # image OCID 는 공개 값(플랫폼 이미지)이라 제외한다. tfplan* / *.log 는 .gitignore 대상 로컬 생성물이라 제외한다.
 SECRET_PAT="ocid1\\.(tenancy|user|compartment|instance)\\.oc1\\.[a-z0-9-]*\\.[a-z0-9]{20,}|${PEM_PAT}|tskey-(auth|api)-[A-Za-z0-9]{10,}"
 sec_hits="$(grep -rInE "$SECRET_PAT" . \
-  --exclude-dir=.git --exclude-dir=.terraform --exclude='*.example' --exclude='verify.sh' \
+  --exclude-dir=.git --exclude-dir=.terraform --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=__pycache__ \
+  --exclude='*.example' --exclude='verify.sh' \
   --exclude='*.tfstate*' --exclude='*.tfvars' --exclude='.env' \
   --exclude='tfplan*' --exclude='*.tfplan' --exclude='*.log' 2>/dev/null | sed -E 's/(.{0,120}).*/\1/' || true)"
 if [ -n "$sec_hits" ]; then
@@ -266,7 +267,7 @@ fi
 section "6. 줄바꿈(LF) / 셸 스크립트"
 # ---------------------------------------------------------------------------
 # 주의: GNU grep 은 --include/--exclude 가 충돌하면 "나중에 온 것"이 이긴다 → --exclude 를 --include 뒤에 둔다.
-crlf="$(find . -name '.git' -prune -o -name '.terraform' -prune -o \
+crlf="$(find . -name '.git' -prune -o -name '.terraform' -prune -o -name 'node_modules' -prune -o -name 'dist' -prune -o \
   -type f \( -name '*.sh' -o -name '*.tf' -o -name '*.yml' -o -name '*.yaml' -o -name 'Dockerfile' -o -name '*.json' -o -name '*.md' \) \
   ! -name 'tfplan*' ! -name '*.tfplan' -print 2>/dev/null \
   | while IFS= read -r f; do

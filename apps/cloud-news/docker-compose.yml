@@ -1,0 +1,47 @@
+# apps/cloud-news/docker-compose.yml
+# 대상 노드: node-worker-amd2 (VM.Standard.E2.1.Micro, amd64, 1GB RAM + 2GB Swap)
+# 역할: Cloud & IT 경량 크롤러 + 모던 브리핑 대시보드 (news.j1hoon.store)
+#
+# 보안 및 가드레일 (AGENTS.md 2.3·8장):
+# - 127.0.0.1:8080에만 바인딩해 외부 공인 IP 직접 노출을 차단한다 (Cloudflare Tunnel 경유 공개).
+# - 런타임 메모리 상한 256m / 스왑 512m / CPU 0.50 고정 (E2.1.Micro OOM 방지).
+# - 비루트(uid 10001) 실행 + no-new-privileges + json-file 10m×3 로그 로테이션.
+
+services:
+  cloud-news:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: cloud-news:1.0.0
+    container_name: cloud-news
+    restart: unless-stopped
+    mem_limit: 256m
+    memswap_limit: 512m
+    cpus: "0.50"
+    security_opt:
+      - no-new-privileges:true
+    env_file:
+      - .env
+    environment:
+      - TZ=Asia/Seoul
+      - DB_PATH=/data/cloud_news.db
+      - STATIC_DIR=/app/static
+    ports:
+      - "${CLOUD_NEWS_BIND_IP:-127.0.0.1}:8080:8080"
+    volumes:
+      - cloud-news-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=5)"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 25s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  cloud-news-data:
+    name: cloud-news-data

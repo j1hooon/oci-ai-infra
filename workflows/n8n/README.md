@@ -14,6 +14,7 @@
 | [`c2-mcp-tool-runner.json`](c2-mcp-tool-runner.json) | `[C2] MCP Tool Runner` | Step C-2 보조 서브 워크플로(총 23노드: 기능 19 + 스티키노트 4). 3개 MCP 도구(`research_reference_url`, `distill_long_context`, `notify_discord`) 실행, SSRF·리다이렉트·바이트 상한 방어 및 `[Core] LLM Gateway` / `[C1] AI Notification Hub` 연동 |
 | [`c2-remote-mcp-server.json`](c2-remote-mcp-server.json) | `[C2] Remote MCP Server` | Step C-2 / C-2.5 원격 MCP 서버(총 8노드: 기능 6 + 스티키노트 2). `MCP Server Trigger` v2.1 (**Streamable HTTP**, `https://n8n.j1hoon.store/mcp/oci-hub`, **Bearer Auth 필수**) + `ToolWorkflow` v2.2 5종 연결 |
 | [`c2-knowledge-runner.json`](c2-knowledge-runner.json) | `[C2] Knowledge Runner` | Step C-2.5 개인 RAG 서브 워크플로(총 22노드: 기능 19 + 스티키노트 3). `Define using fields below` 8개 `any` 필드, 시크릿 필터·청킹·`EMBED`·Postgres CTE Upsert(`save_knowledge`) 및 코사인+키워드 하이브리드 검색(`search_knowledge`) |
+| [`c3-llm-json-webhook.json`](c3-llm-json-webhook.json) | `[C3] LLM JSON Webhook` | Step C-3 동기 JSON 요약 Webhook(`POST /webhook/llm-json`, 기존 `AI Hub Webhook Auth` 재사용, `Respond to Webhook` v1.1). `cloud-news` 크롤러가 LLM API 키를 중복 저장하지 않고 `[Core] LLM Gateway`를 호출할 수 있도록 브릿지 제공 |
 
 ### 4-Lane 라우팅 · 타임아웃 · 온도 · 추론 토큰 방어 (`Config & Normalize` 중앙 관리)
 
@@ -296,3 +297,12 @@ Windows 로컬 `%USERPROFILE%\.gemini\config\mcp_config.json`의 `mcpServers`에
    * **Save & Publish** 후 워크플로 ID 메모 (`Manual Trigger` 1회 테스트 권장).
 5. **`c2-remote-mcp-server.json` 업데이트 & Publish:**
    * `save_knowledge`·`search_knowledge` 2개 Tool 노드에 `[C2] Knowledge Runner` 연결(`workflowInputs`의 `$fromAI(...)` 유지), 기존 3개 Tool과 Bearer Credential 확인 → **Save & Publish** → Antigravity에서 `oci-n8n-hub` **Restart/Refresh**.
+
+---
+
+## 9. Step C-3 — `cloud-news`용 동기 LLM JSON Webhook (`c3-llm-json-webhook.json`)
+
+기존 `[C1] AI Notification Hub`(`Respond Immediately` + Discord 직접 전송)와 `notify_discord` 호환성을 전혀 건드리지 않고, `apps/cloud-news/` 크롤러가 구조화된 JSON 요약 결과(`parsed_json`, `content`)를 동기 응답으로 받아갈 수 있게 추가한 경량 브릿지다.
+
+* **엔드포인트:** `POST https://n8n.j1hoon.store/webhook/llm-json` (Header Auth: 기존 `AI Hub Webhook Auth (X-Webhook-Secret)` 재사용)
+* **Import 순서:** `c3-llm-json-webhook.json` Import → `LLM JSON Webhook`에 `AI Hub Webhook Auth` 연결 → `Call Core LLM Gateway`에 `[Core] LLM Gateway` 연결 → **Save & Publish** (상세 테스트는 [`docs/runbooks/cloud-news.md`](../../docs/runbooks/cloud-news.md) 참조).

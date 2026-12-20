@@ -1,0 +1,146 @@
+{
+  "name": "[C3] LLM JSON Webhook",
+  "nodes": [
+    {
+      "id": "note-c3-llm",
+      "name": "Note: C3 LLM JSON Webhook",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -660,
+        -20
+      ],
+      "parameters": {
+        "content": "## [C3] LLM JSON Webhook (`POST /webhook/llm-json`)\n- Synchronous wrapper over `[Core] LLM Gateway` for `apps/cloud-news` (no duplicated LLM API keys in crawler)\n- Reuses existing `AI Hub Webhook Auth (X-Webhook-Secret)` Header Auth credential\n- Returns `{ ok, lane, provider, model, content, parsed_json, valid_json, fallback_used, error }` directly",
+        "height": 220,
+        "width": 980,
+        "color": 5
+      }
+    },
+    {
+      "id": "c3-webhook",
+      "name": "LLM JSON Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "c3-llm-json-webhook",
+      "position": [
+        -600,
+        240
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_CRED_WEBHOOK_AUTH",
+          "name": "AI Hub Webhook Auth (X-Webhook-Secret)"
+        }
+      },
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "llm-json",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "c3-prep",
+      "name": "Normalize LLM Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -340,
+        240
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Normalize incoming synchronous JSON summarization request for [Core] LLM Gateway.\nconst raw = $input.first()?.json ?? {};\nconst payload = raw.body && typeof raw.body === 'object' ? raw.body : raw;\n\nconst validLanes = ['FAST', 'LONG', 'SMART'];\nconst reqLane = String(payload.lane || 'LONG').trim().toUpperCase();\nconst lane = validLanes.includes(reqLane) ? reqLane : 'LONG';\n\nconst system = typeof payload.system === 'string' ? payload.system.trim() : '';\nconst prompt = typeof payload.prompt === 'string' ? payload.prompt.trim().slice(0, 28000) : '';\nconst json_mode = payload.json_mode !== false;\nconst max_tokens = Number(payload.max_tokens) > 0 ? Math.min(Math.floor(Number(payload.max_tokens)), 4096) : undefined;\n\nif (!prompt) {\n  throw new Error('llm-json webhook requires non-empty \"prompt\".');\n}\n\nreturn [\n  {\n    json: {\n      lane,\n      system,\n      prompt,\n      json_mode,\n      ...(max_tokens ? { max_tokens } : {}),\n    },\n  },\n];"
+      }
+    },
+    {
+      "id": "c3-call-gw",
+      "name": "Call Core LLM Gateway",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        -80,
+        240
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_CORE_LLM_GATEWAY_WORKFLOW_ID",
+          "mode": "id"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "c3-respond",
+      "name": "Respond JSON",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        180,
+        240
+      ],
+      "parameters": {
+        "respondWith": "firstIncomingItem",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    }
+  ],
+  "connections": {
+    "LLM JSON Webhook": {
+      "main": [
+        [
+          {
+            "node": "Normalize LLM Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize LLM Request": {
+      "main": [
+        [
+          {
+            "node": "Call Core LLM Gateway",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Core LLM Gateway": {
+      "main": [
+        [
+          {
+            "node": "Respond JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveExecutionProgress": false,
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  },
+  "active": false,
+  "versionId": "00000000-0000-4000-8000-00000000c301",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
