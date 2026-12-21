@@ -95,10 +95,18 @@ async def run_track_a(
             "sample_titles": [f"[{i.source_name}] {i.title}" for i in filtered[:5]],
         }
 
-    # Normal run (or window_24h cold start)
+    # Normal run (or newly added Track A source baseline protection)
     cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
+    source_seen_counts: dict[str, int] = {}
+    new_source_buckets: dict[str, list[Any]] = {}
     new_items = []
     for item in filtered:
+        if item.source not in source_seen_counts:
+            source_seen_counts[item.source] = db.count_seen_by_source(item.source)
+        # Protect against historical Discord floods whenever a brand-new Track A source is introduced
+        if source_seen_counts[item.source] == 0 and settings.cold_start_mode == "baseline":
+            new_source_buckets.setdefault(item.source, []).append(item)
+            continue
         if db.is_seen(item.source, item.item_id):
             continue
         if is_cold_start and item.published_at < cutoff:
@@ -114,6 +122,42 @@ async def run_track_a(
                 )
             continue
         new_items.append(item)
+
+    baseline_seeded: list[dict[str, Any]] = []
+    if new_source_buckets and not dry_run:
+        for src_id, bucket in new_source_buckets.items():
+            for item in bucket:
+                db.mark_seen(
+                    source=item.source,
+                    item_id=item.item_id,
+                    track="track_a",
+                    title=item.title,
+                    url=item.url,
+                    published_at=item.published_iso,
+                    status="baseline",
+                )
+            # Silently seed up to 1 latest item per newly added source (zero Discord alerts)
+            for item in bucket[:1]:
+                summary, provider, model = await summarize_release(settings, item, dry_run=False)
+                rel_id = db.save_release(
+                    source=item.source,
+                    item_id=item.item_id,
+                    source_name=item.source_name,
+                    title=item.title,
+                    version_tag=item.version_tag,
+                    url=item.url,
+                    published_at=item.published_iso,
+                    badge=summary["badge"],
+                    is_security=summary["is_security"],
+                    is_breaking=summary["is_breaking"],
+                    summary_ko=summary["summary_ko"],
+                    engineer_insight=summary["engineer_insight"],
+                    raw_excerpt=item.summary_text[:1800],
+                    llm_provider=provider,
+                    llm_model=model,
+                    notified_at=None,
+                )
+                baseline_seeded.append({"id": rel_id, "source": src_id, "title": item.title, "badge": summary["badge"]})
 
     # Cap alerts per run to prevent bursts
     capped = new_items[: settings.track_a_max_alerts_per_run]
@@ -190,17 +234,23 @@ async def run_track_a(
             status="ok",
             fetched_count=len(filtered),
             new_count=len(new_items),
-            published_count=len(published),
-            message=f"Published {len(published)} releases, notified {notified_count}, overflow {len(overflow)}",
+            published_count=len(published) + len(baseline_seeded),
+            message=f"Published {len(published)} releases, baseline_seeded {len(baseline_seeded)}, notified {notified_count}, overflow {len(overflow)}",
         )
+
+    per_source_counts: dict[str, int] = {}
+    for item in filtered:
+        per_source_counts[item.source] = per_source_counts.get(item.source, 0) + 1
 
     return {
         "track": "track_a",
         "mode": "normal",
         "dry_run": dry_run,
         "fetched_count": len(filtered),
+        "per_source_counts": per_source_counts,
         "new_count": len(new_items),
         "published_count": len(published),
+        "baseline_seeded": baseline_seeded,
         "notified_count": notified_count,
         "overflow_capped": len(overflow),
         "published": published,
@@ -217,7 +267,7 @@ async def run_track_b(
     silent: bool = False,
     briefing_date: str | None = None,
 ) -> dict[str, Any]:
-    """Curate top 5 high-signal items from last 24h, publish /briefings/{YYYY-MM-DD}, send 1 Discord link."""
+    """Curate top 5 diverse high-signal items with differential lookback, prior-date dedup, and 1 Discord link."""
     started_at = utc_now_iso()
     now_kst = datetime.now(KST)
     target_date = briefing_date or now_kst.strftime("%Y-%m-%d")
@@ -226,13 +276,25 @@ async def run_track_b(
     existing_seen = db.count_seen("track_b")
     is_cold_start = existing_seen == 0
 
-    candidates_all = filter_track_b_candidates(raw_items, window_hours=24, max_candidates=25)
-    unseen_candidates = [c for c in candidates_all if not db.is_seen(c.source, c.item_id)]
+    raw_counts_by_source: dict[str, int] = {}
+    for item in raw_items:
+        raw_counts_by_source[item.source] = raw_counts_by_source.get(item.source, 0) + 1
 
-    # If all 24h candidates were already seen during a re-run for the same date, allow using 24h pool on manual dry-run
-    working_pool = unseen_candidates if unseen_candidates else (candidates_all if dry_run else [])
+    # Exclude items already published in previous dates' briefings (allow overwriting target_date cleanly)
+    prev_urls, prev_keys = db.get_previously_briefed_keys(exclude_date=target_date, lookback_days=14)
+    working_pool = filter_track_b_candidates(
+        raw_items,
+        exclude_urls=prev_urls,
+        exclude_item_keys=prev_keys,
+        max_per_source=4,
+        max_candidates=28,
+    )
 
-    # Cold start baseline mode: publish today's initial briefing silently (no Discord spam), mark pool seen
+    candidate_counts_by_source: dict[str, int] = {}
+    for cand in working_pool:
+        candidate_counts_by_source[cand.source] = candidate_counts_by_source.get(cand.source, 0) + 1
+
+    # Cold start baseline mode: publish today's initial briefing silently (no Discord spam)
     suppress_discord = silent or (is_cold_start and settings.cold_start_mode == "baseline")
 
     if not working_pool:
@@ -244,13 +306,15 @@ async def run_track_b(
                 fetched_count=len(raw_items),
                 new_count=0,
                 published_count=0,
-                message="No unseen high-signal Track B candidates in last 24h",
+                message="No unseen high-signal Track B candidates within lookback windows",
             )
         return {
             "track": "track_b",
             "briefing_date": target_date,
             "dry_run": dry_run,
             "fetched_count": len(raw_items),
+            "raw_counts_by_source": raw_counts_by_source,
+            "candidate_counts_by_source": candidate_counts_by_source,
             "candidate_count": 0,
             "published_count": 0,
             "notified": False,
@@ -273,14 +337,15 @@ async def run_track_b(
             llm_provider=provider,
             llm_model=model,
         )
-        for c in working_pool:
+        # Mark only published items as briefed so unpicked 72h candidates remain eligible next day if still top-signal
+        for pub in briefing["items"]:
             db.mark_seen(
-                source=c.source,
-                item_id=c.item_id,
+                source=str(pub.get("source") or ""),
+                item_id=str(pub.get("item_id") or ""),
                 track="track_b",
-                title=c.title,
-                url=c.url,
-                published_at=c.published_iso,
+                title=str(pub.get("title_ko") or ""),
+                url=str(pub.get("url") or ""),
+                published_at=str(pub.get("published_at") or utc_now_iso()),
                 status="baseline" if suppress_discord else "briefed",
             )
         if not suppress_discord and briefing["items"]:
@@ -303,6 +368,8 @@ async def run_track_b(
         "mode": "cold_start_baseline" if suppress_discord else "normal",
         "dry_run": dry_run,
         "fetched_count": len(raw_items),
+        "raw_counts_by_source": raw_counts_by_source,
+        "candidate_counts_by_source": candidate_counts_by_source,
         "candidate_count": len(working_pool),
         "published_count": len(briefing["items"]),
         "notified": notified,

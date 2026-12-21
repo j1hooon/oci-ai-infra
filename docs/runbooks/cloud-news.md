@@ -7,7 +7,7 @@
 ## 1. 아키텍처 및 리소스 예산
 
 ```text
-[13 Verified RSS/Atom Feeds]
+[19 Verified RSS/Atom Feeds (Track A: 10 / Track B: 9)]
        │ (Track A: 6h / Track B: Daily 08:00 KST)
        ▼
 [node-worker-amd2: cloud-news (Python 3.12 + FastAPI + SQLite + React SPA)]
@@ -26,11 +26,18 @@
 | 지식 DB 격리 | **`coolify-db/knowledge` 자동 적재 절대 금지** | `AGENTS.md` 9장 준수 (대량 크롤링 분리) |
 | LLM 키 무중복 | n8n `[C3] LLM JSON Webhook` 호출로 `[Core] LLM Gateway` 재사용 | 크롤러에 4개 LLM API 키 미저장, 기존 `[C1]`/`notify_discord` 무영향 |
 
-### 피드 목록 (13개, 2026-12-20 `node-worker-amd2`에서 전 항목 HTTP 200 검증 완료)
-* **트랙 A (8개, 기본 6시간 주기):** GitHub Releases (`n8n-io/n8n`, `coollabsio/coolify`, `henrygd/beszel`, `cloudflare/cloudflared`, `kubernetes/kubernetes`, `hashicorp/terraform`), AWS Security Bulletins RSS, Google Cloud Security Bulletins RSS
-  * `prerelease`/`alpha`/`beta`/`rc`/`nightly`/`canary` 제외. 신규 항목 발생 시에만 `/releases/{id}` 저장 + Discord에 `[Security]`/`[Breaking]`/`[Release]` 짧은 헤드라인과 링크 발송.
-* **트랙 B (5개, 매일 08:00 KST):** AWS News Blog, Google Cloud Blog, Cloudflare Blog, GeekNews, Hacker News (`hnrss.org/frontpage`)
-  * 최근 24시간 미전송 후보에서 단순 리전 확장·고객 사례/홍보·마이너 패치를 제거한 뒤, n8n `LONG` 레인(장애 시 결정론적 폴백)으로 **핵심 5건**을 구조화해 `/briefings/{YYYY-MM-DD}` 발행 + Discord에 5줄 제목과 링크 1통 발송.
+### 피드 목록 및 선별 규칙 (19개, `node-worker-amd2` 실응답 `HTTP 200` 검증 완료)
+* **트랙 A (10개, 기본 6시간 주기):** GitHub Releases (`n8n-io/n8n`, `coollabsio/coolify`, `henrygd/beszel`, `cloudflare/cloudflared`, `kubernetes/kubernetes`, `hashicorp/terraform`), AWS Security Bulletins RSS, Google Cloud Security Bulletins RSS, **Oracle Security Alerts RSS**(`oracle-security`), **OCI Release Notes RSS**(`oci-releasenotes`)
+  * `prerelease`/`alpha`/`beta`/`rc`/`nightly`/`canary` 제외, 고빈도 `oci-releasenotes`는 핵심 인프라 키워드(`Compute`, `Networking`, `OKE`, `Object Storage`, `Security`, `IAM`, `Vault`, `Deprecation`, `Breaking` 등) 필터 적용.
+  * 최초 기동 및 **신규 트랙 A 소스 추가 시** 자동 `baseline` 처리(과거 항목 `seen` 등록 + 소스당 최신 1건 무알림 시드, Discord 폭주 방지). 신규 항목 발생 시에만 `/releases/{id}` 저장 + Discord에 `[Security]`/`[Breaking]`/`[Release]` 짧은 헤드라인과 링크 발송.
+* **트랙 B (9개, 매일 08:00 KST):**
+  * **공식 클라우드·보안·엔지니어링 블로그 (`72시간` 룩백 — 주말 공백 해소):** AWS News Blog, Google Cloud Blog, Cloudflare Blog, **AWS Security Blog**, **GitHub Engineering**, **InfoQ**
+  * **고빈도 보안 뉴스·커뮤니티 (`30~36시간` 룩백):** **The Hacker News**(`36h`), GeekNews(`30h`), Hacker News(`30h`)
+  * **선별·중복·다양성 강제 로직:**
+    1. 이전 일자 브리핑(최근 14일, 오늘 날짜 덮어쓰기 재실행 제외)에 이미 발행된 URL·`(source, item_id)` 자동 제외.
+    2. 저신호(리전 확장·고객 PR·팟캐스트·마이너 패치) 및 순수 임베디드·RF 하드웨어 취미(`ESP32`, `Arduino`, `SDR`, 자작 기지국 등) 필터 제거.
+    3. LLM 전달 전 소스당 후보 최대 4건 라운드 로빈 균형 배치(`max_candidates=28`), 영문/한국어 언어 편향 제거 및 핵심 트렌드(PQC/보안 패러다임·인프라 아키텍처/장애 회고·AI DevX) 우선 프롬프트 적용.
+    4. 최종 5건은 Python 코드(`enforce_source_diversity`)에서 **동일 소스 최대 2건** 및 **가능 시 최소 3개 이상 서로 다른 소스 혼합**을 강제해 `/briefings/{YYYY-MM-DD}` 발행 + Discord에 5줄 제목과 링크 1통 발송.
 
 ---
 

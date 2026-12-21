@@ -138,6 +138,50 @@ class Database:
                 row = conn.execute("SELECT COUNT(*) AS cnt FROM seen_items").fetchone()
             return int(row["cnt"]) if row else 0
 
+    def count_seen_by_source(self, source: str) -> int:
+        with self.connect() as conn:
+            row = conn.execute("SELECT COUNT(*) AS cnt FROM seen_items WHERE source = ?", (source,)).fetchone()
+            return int(row["cnt"]) if row else 0
+
+    def get_previously_briefed_keys(
+        self,
+        *,
+        exclude_date: str | None = None,
+        lookback_days: int = 14,
+    ) -> tuple[set[str], set[tuple[str, str]]]:
+        """Return (urls, (source, item_id) pairs) already published in prior briefings."""
+        urls: set[str] = set()
+        keys: set[tuple[str, str]] = set()
+        with self.connect() as conn:
+            if exclude_date:
+                rows = conn.execute(
+                    "SELECT items_json FROM briefings WHERE briefing_date != ? ORDER BY briefing_date DESC LIMIT ?",
+                    (exclude_date, lookback_days),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT items_json FROM briefings ORDER BY briefing_date DESC LIMIT ?",
+                    (lookback_days,),
+                ).fetchall()
+        for row in rows:
+            try:
+                items = json.loads(row["items_json"])
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(items, list):
+                continue
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                url = str(item.get("url") or "").strip()
+                if url:
+                    urls.add(url)
+                src = str(item.get("source") or "").strip()
+                iid = str(item.get("item_id") or "").strip()
+                if src and iid:
+                    keys.add((src, iid))
+        return urls, keys
+
     def is_seen(self, source: str, item_id: str) -> bool:
         with self.connect() as conn:
             row = conn.execute(

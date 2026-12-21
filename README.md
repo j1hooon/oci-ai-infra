@@ -7,7 +7,7 @@
 
 오라클 클라우드(OCI) 오사카 리전(`ap-osaka-1`) **Always Free 한도($0/월) 3노드** 위에서 Terraform(IaC), Tailscale 사설망, Coolify/Traefik 리버스 프록시, 무료 티어 멀티 프로바이더 LLM 게이트웨이, 원격 MCP 하이브리드 RAG, 그리고 풀스택 클라우드·IT 브리핑 서비스까지 일관된 보안·비용 가드레일 아래 구축·운영하는 개인 클라우드 인프라 플랫폼입니다.
 
-* **Live Demo (Step C-3 `cloud-news`):** [https://news.j1hoon.store](https://news.j1hoon.store) — 13개 클라우드·보안·테크 피드 자동 수집, 무료 티어 LLM 한국어 브리핑, 릴리스·보안 타임라인 대시보드 (`FastAPI + SQLite + React/Vite/shadcn/ui`, 저사양 워커 노드 실측 `~49MiB`)
+* **Live Demo (Step C-3 `cloud-news`):** [https://news.j1hoon.store](https://news.j1hoon.store) — 19개 클라우드·보안·엔지니어링·테크 피드 자동 수집, 무료 티어 LLM 한국어 브리핑, 릴리스·보안 타임라인 대시보드 (`FastAPI + SQLite + React/Vite/shadcn/ui`, 저사양 워커 노드 실측 `~54MiB`)
 
 ---
 
@@ -27,7 +27,7 @@ flowchart TB
   end
 
   subgraph WORKER["node-worker-amd2 (E2.1.Micro · 1/8 OCPU · 1GB+2GB Swap · 50GB · amd64)"]
-    News["cloud-news (FastAPI + SQLite + React SPA)<br/>Tailscale-Only :8080 · 256m cap (~49MiB)<br/>Track A (6h Releases) · Track B (08:00 KST Top 5)"]
+    News["cloud-news (FastAPI + SQLite + React SPA)<br/>Tailscale-Only :8080 · 256m cap (~54MiB)<br/>Track A (10 Feeds, 6h) · Track B (9 Feeds, 08:00 KST Top 5)"]
   end
 
   subgraph OPS["node-ops-amd1 (E2.1.Micro · 1/8 OCPU · 1GB+2GB Swap · 50GB · amd64)"]
@@ -37,7 +37,7 @@ flowchart TB
   end
 
   ExtLLM["Free-Tier LLM APIs<br/>(Gemini · Groq · Cloudflare AI · OpenRouter)"]
-  Feeds["13 Verified RSS/Atom Feeds<br/>(GitHub Releases · AWS/GCP/CF · GeekNews · HN)"]
+  Feeds["19 Verified RSS/Atom Feeds<br/>(OCI/AWS/GCP/CF · GitHub Eng · InfoQ · THN · HN · GeekNews)"]
   Discord["Discord Webhook Alerts<br/>(Briefings · Releases · Disk/Backup)"]
   OCI["OCI Object Storage<br/>(restic AES-256 Daily Backup · <=10GB)"]
 
@@ -69,13 +69,13 @@ flowchart TB
 | **멀티노드 인프라 & 네트워크/보안** | Terraform (`infra/`), OCI VCN/IGW/Security List, Cloudflare Proxy(`Full strict`), Coolify, Vaultwarden, Tailscale | • 총 자원: **ARM 2 OCPU / 12GB** + **AMD Micro 2대(각 1GB + 2GB Swap)** + **Boot 200GB(100+50+50, Zero-Headroom)**<br>• 전 인스턴스 `prevent_destroy = true` + `ignore_changes(source_id)` 재생성 차단<br>• SSH(22) `admin_cidr` 제한, Coolify(`8000`/`6001`/`6002`)·Kuma(`3001`)·Beszel(`8090`/`45876`)·`cloud-news`(`8080`) **공인 포트 전면 비노출** |
 | **관측성 & 암호화 백업** | Beszel Hub & 3노드 Agent, Uptime Kuma, `restic` AES-256, OCI Object Storage | • 모든 컨테이너 고정 버전 태그(`:latest` 금지), `mem_limit`/`memswap_limit`/`healthcheck`/`json-file` `10m×3` 로그 로테이션 강제<br>• `restic` 일일 암호화 백업(SQLite `.backup` + `coolify`/`knowledge` `pg_dump` + Coolify `.env`/SSH 키/Traefik 동적 라우트) + 주간 `forget --group-by host,tags --prune` + **격리 복원 리허설(`PRAGMA integrity_check=ok`) 검증 완료**<br>• Uptime Kuma Push 백업 하트비트 + 3노드 6시간 주기 디스크 `>=80%` Discord 경보 (`node-worker-amd2`는 백업 키 노출 최소화를 위해 디스크 감시만 유지) |
 | **AI 라우팅 & 개인 지식 저장소** | `[Core] LLM Gateway`, `[C1] AI Notification Hub`, `[C2] Remote MCP Server` (`oci-n8n-hub`), `PostgreSQL 15` | • **100% 무료 4-Provider(Gemini · Groq · Cloudflare Workers AI · OpenRouter) / 4-Lane(`FAST`/`LONG`/`SMART`/`EMBED`)** 자동 폴백, 차등 타임아웃(`15s`/`28s`), 제공사별 추론 토큰 소진(`EMPTY_RESPONSE`) 방어<br>• Streamable HTTP(`mcpTrigger` v2.1 + Bearer Auth) 원격 MCP 5종(`research_reference_url` SSRF 방어, `distill_long_context`, `notify_discord`, `save_knowledge`, `search_knowledge`)<br>• 별도 벡터 DB 없이 기존 `coolify-db`(`PostgreSQL 15`) 전용 `knowledge` DB에 **`JSONB` 임베딩(`@cf/baai/bge-m3` 1024차원) + 코사인(0.75)/키워드(0.25) 하이브리드 RAG** 구현 |
-| **`cloud-news` (`news.j1hoon.store`)** | `Python 3.12 + FastAPI + SQLite WAL`, `React + TypeScript + Vite + Tailwind + shadcn/ui` | • 단일 컨테이너 풀스택 앱(`node-worker-amd2` 배치, `256m` 상한 / **실측 `~49MiB`**)<br>• **트랙 A(8개 피드, 6시간 주기):** prerelease 제외, 신규 보안/릴리스만 `/releases/{id}` 발행 + 짧은 Discord 링크 알림<br>• **트랙 B(5개 피드, 매일 08:00 KST):** 저신호(리전 확장·PR) 제거 → n8n `/webhook/llm-json`으로 고신호 5선 큐레이션 → `/briefings/{YYYY-MM-DD}` 발행 + 5줄 Discord 링크<br>• Cold Start `baseline` 과거 폭탄 발송 차단, 공개 읽기 API + Bearer 보호 쓰기 API(`/api/admin/*`) |
+| **`cloud-news` (`news.j1hoon.store`)** | `Python 3.12 + FastAPI + SQLite WAL`, `React + TypeScript + Vite + Tailwind + shadcn/ui` | • 단일 컨테이너 풀스택 앱(`node-worker-amd2` 배치, `256m` 상한 / **실측 `~54MiB`**)<br>• **트랙 A(10개 피드, 6시간 주기):** GitHub Releases 6종 + AWS/GCP/Oracle 보안 권고 + OCI Release Notes(핵심 인프라 키워드 필터), 신규 소스 자동 무알림 baseline 시드, 신규 건만 `/releases/{id}` + Discord 링크 알림<br>• **트랙 B(9개 피드, 매일 08:00 KST):** 공식 블로그 `72h`/커뮤니티 `30~36h` 차등 룩백, 이전 일자 중복·임베디드 취미 노이즈 제거, 코드 레벨 **동일 소스 최대 2건·최소 3개 소스 혼합** 강제 + PQC·인프라·AI DevX 우선 LLM 큐레이션 → `/briefings/{YYYY-MM-DD}` + 5줄 Discord 링크<br>• Cold Start `baseline` 과거 폭탄 발송 차단, 공개 읽기 API + Bearer 보호 쓰기 API(`/api/admin/*`) |
 
 ---
 
 ## 3. 실전 트러블슈팅 & 보안 설계 하이라이트 (5선)
 
-1. **저사양 노드(`952MiB` RAM) OOM 회피 멀티스테이지 빌드 & 경량 런타임:** `node-worker-amd2`(`E2.1.Micro`)에서 React/Vite 빌드 OOM을 막기 위해 2GB Swap 선행 구성과 `Dockerfile` Stage 1 `NODE_OPTIONS="--max-old-space-size=512"`를 적용해 **피크 RAM `566MiB` / Swap `214MiB`로 OOM 0회 빌드**를 달성했고, 런타임은 비루트 단일 프로세스로 **`~49MiB`**(`256MiB` 상한 대비 19%)를 유지합니다.
+1. **저사양 노드(`952MiB` RAM) OOM 회피 멀티스테이지 빌드 & 경량 런타임:** `node-worker-amd2`(`E2.1.Micro`)에서 React/Vite 빌드 OOM을 막기 위해 2GB Swap 선행 구성과 `Dockerfile` Stage 1 `NODE_OPTIONS="--max-old-space-size=512"`를 적용해 **피크 RAM `566MiB` / Swap `214MiB`로 OOM 0회 빌드**를 달성했고, 런타임은 비루트 단일 프로세스로 **`~54MiB`**(`256MiB` 상한 대비 21%)를 유지합니다.
 2. **공인 포트 무개방 Tailscale 전용 바인딩 & 동적 프록시 연동:** `cloud-news`를 워커 노드 Tailscale 사설망(`:8080`)에만 바인딩하고 `node-main-arm` 기존 `coolify-proxy`(Traefik v3.8 `--providers.file.watch=true`) 동적 라우트로 연결해, 추가 터널 데몬이나 OCI Security List 포트 개방 없이 `Let's Encrypt` + Cloudflare `Full (strict)` HTTPS를 무중단 개통했습니다.
 3. **로그 민감 경로 차단(`httpx`) & Docker Compose `.env` `$` 치환 해결:** `httpx`/`httpcore` 로거 레벨을 `WARNING`으로 상향해 컨테이너 stdout의 Discord Webhook URL 노출을 **`0건`** 으로 차단했고, Docker Compose v2가 `.env` 내 따옴표 없는 `$` 문자열을 환경변수로 치환해 n8n Webhook `403`을 유발한 원인을 진단·해결(작은따옴표 리터럴 고정 + 신규 내부 시크릿 `openssl rand -hex 32` 표준화)한 뒤 `oci-n8n-hub` 트러블슈팅 카드로 자산화했습니다.
 4. **`knowledge` DB 백업 누락 보강 & `restic forget --group-by host,tags` 버그 해결:** 실제 백업 감사에서 `pg_dump` 단일 DB 지정으로 누락된 `knowledge` DB(`knowledge-db.sql`)와 Traefik 동적 라우트를 추가하고, 매 실행마다 달라지는 `mktemp` 스테이징 경로 때문에 `restic` 기본 그룹화(`host,paths`)가 구 스냅샷을 삭제하지 못하던 버그를 `--group-by host,tags` + `--dry-run` 선검증 후 `--prune`으로 해결했습니다(`4.12 MiB` 회수, 총 **`15.18 MiB / 10 GiB`** 유지).

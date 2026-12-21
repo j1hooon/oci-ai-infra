@@ -117,7 +117,7 @@ Internet
 * **프라이버시 경계선:** 무료 티어(Gemini·OpenRouter `:free` 등)는 입력 데이터가 모델 학습·개선에 활용될 수 있으므로 **공개·비민감 데이터 전용**으로 제한하며, Vaultwarden·시크릿·민감 로그 투입을 금지한다.
 * **클라우드·IT 브리핑 대시보드 & 크롤러 (Step C-3, `apps/cloud-news/`):**
   * `node-worker-amd2`(`256m` 상한)에서 단일 컨테이너(`Python 3.12 + FastAPI + SQLite + React/Vite/Tailwind SPA`)로 실행하며, 호스트 Tailscale IP(`100.75.250.37:8080`)에만 바인딩하고 `node-main-arm`의 기존 `coolify-proxy`(Traefik v3.8 동적 설정 + Let's Encrypt) 및 Cloudflare Proxy(`Full (strict)`)로 `https://news.j1hoon.store`를 공개한다.
-  * 검증된 13개 피드(트랙 A 8개: 6시간 주기 보안/릴리스 알림, 트랙 B 5개: 매일 08:00 KST 고신호 핵심 5건 브리핑)를 수집하며, LLM 키 중복 저장 없이 `[C3] LLM JSON Webhook`(`/webhook/llm-json`)으로 `[Core] LLM Gateway`를 재사용하고 Discord에는 짧은 헤드라인과 대시보드 링크만 발송한다. (`coolify-db/knowledge` 자동 적재 금지)
+  * 검증된 19개 피드(트랙 A 10개: 6시간 주기 보안·OCI/OSS 릴리스 알림, 트랙 B 9개: 매일 08:00 KST 차등 룩백 30~72h · 이전 일자 중복 제거 · 소스당 최대 2건/최소 3개 소스 혼합 강제 핵심 5선 브리핑)를 수집하며, LLM 키 중복 저장 없이 `[C3] LLM JSON Webhook`(`/webhook/llm-json`)으로 `[Core] LLM Gateway`를 재사용하고 Discord에는 짧은 헤드라인과 대시보드 링크만 발송한다. (`coolify-db/knowledge` 자동 적재 금지)
 
 ---
 

@@ -14,12 +14,13 @@ class FeedSource:
     id: str
     name: str
     track: str  # "track_a" | "track_b"
-    kind: str  # "github_release" | "security_bulletin" | "cloud_blog" | "tech_community"
+    kind: str  # "github_release" | "security_bulletin" | "cloud_release_notes" | "cloud_blog" | "security_blog" | "engineering_blog" | "tech_community"
     url: str
     default_badge: str
+    lookback_hours: int = 24
 
 
-# All 13 feed URLs verified live (HTTP 200 valid Atom/RSS XML) from node-worker-amd2 on 2026-12-20.
+# All 19 feed URLs verified live (HTTP 200 valid Atom/RSS XML) from node-worker-amd2 (2026-12-20 / 2026-12-21).
 TRACK_A_FEEDS: tuple[FeedSource, ...] = (
     FeedSource(
         id="github:n8n",
@@ -85,6 +86,22 @@ TRACK_A_FEEDS: tuple[FeedSource, ...] = (
         url="https://cloud.google.com/feeds/google-cloud-security-bulletins.xml",
         default_badge="Security",
     ),
+    FeedSource(
+        id="oracle-security",
+        name="Oracle Security",
+        track="track_a",
+        kind="security_bulletin",
+        url="https://www.oracle.com/ocom/groups/public/@otn/documents/webcontent/rss-otn-sec.xml",
+        default_badge="Security",
+    ),
+    FeedSource(
+        id="oci-releasenotes",
+        name="OCI Release Notes",
+        track="track_a",
+        kind="cloud_release_notes",
+        url="https://docs.oracle.com/en-us/iaas/releasenotes/feed/",
+        default_badge="Release",
+    ),
 )
 
 TRACK_B_FEEDS: tuple[FeedSource, ...] = (
@@ -95,6 +112,7 @@ TRACK_B_FEEDS: tuple[FeedSource, ...] = (
         kind="cloud_blog",
         url="https://aws.amazon.com/blogs/aws/feed/",
         default_badge="Cloud",
+        lookback_hours=72,
     ),
     FeedSource(
         id="gcp-blog",
@@ -103,6 +121,7 @@ TRACK_B_FEEDS: tuple[FeedSource, ...] = (
         kind="cloud_blog",
         url="https://cloudblog.withgoogle.com/rss/",
         default_badge="Cloud",
+        lookback_hours=72,
     ),
     FeedSource(
         id="cloudflare-blog",
@@ -111,6 +130,43 @@ TRACK_B_FEEDS: tuple[FeedSource, ...] = (
         kind="cloud_blog",
         url="https://blog.cloudflare.com/rss/",
         default_badge="Infra",
+        lookback_hours=72,
+    ),
+    FeedSource(
+        id="aws-security-blog",
+        name="AWS Security Blog",
+        track="track_b",
+        kind="security_blog",
+        url="https://aws.amazon.com/blogs/security/feed/",
+        default_badge="Security",
+        lookback_hours=72,
+    ),
+    FeedSource(
+        id="the-hacker-news",
+        name="The Hacker News",
+        track="track_b",
+        kind="security_blog",
+        url="https://feeds.feedburner.com/TheHackersNews",
+        default_badge="Security",
+        lookback_hours=36,
+    ),
+    FeedSource(
+        id="github-engineering",
+        name="GitHub Engineering",
+        track="track_b",
+        kind="engineering_blog",
+        url="https://github.blog/engineering/feed/",
+        default_badge="Dev",
+        lookback_hours=72,
+    ),
+    FeedSource(
+        id="infoq",
+        name="InfoQ",
+        track="track_b",
+        kind="engineering_blog",
+        url="https://feed.infoq.com/",
+        default_badge="Dev",
+        lookback_hours=72,
     ),
     FeedSource(
         id="geeknews",
@@ -119,6 +175,7 @@ TRACK_B_FEEDS: tuple[FeedSource, ...] = (
         kind="tech_community",
         url="https://news.hada.io/rss/news",
         default_badge="Dev",
+        lookback_hours=30,
     ),
     FeedSource(
         id="hackernews",
@@ -127,6 +184,7 @@ TRACK_B_FEEDS: tuple[FeedSource, ...] = (
         kind="tech_community",
         url="https://hnrss.org/frontpage",
         default_badge="Tech",
+        lookback_hours=30,
     ),
 )
 

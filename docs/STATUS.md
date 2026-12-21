@@ -1,5 +1,5 @@
 # STATUS
-- Last updated: 2026-12-20
+- Last updated: 2026-12-21
 - Current Phase: 5 완료 (Step A Cloudflare Proxy + Step B Beszel + Step C-1 4-Provider LLM Gateway/AI Hub + Step C-2 원격 MCP 3종 + Step C-2.5 개인 RAG 지식 저장소 + Step C-3 `https://news.j1hoon.store` 클라우드·IT 크롤러·모던 브리핑 대시보드·실제 LLM 요약·Discord 링크 알림 E2E 전체 완료)
 
 ## Nodes
@@ -89,3 +89,4 @@
 | 2026-12-20 | 5 | `README.md`, `docs/STATUS.md` | 포트폴리오용 루트 `README.md` 전면 최신화(Mermaid 아키텍처, Phase 0~5 완료 시스템 요약, 엔지니어링 하이라이트, 실측 수치·문서 인덱스 반영, 민감 정보 비노출 검증) |
 | 2026-12-20 | 5 (백업 보강) | `scripts/backup_to_oci.sh`, `docs/runbooks/restore.md`, `docs/runbooks/cloud-news.md`, `docs/architecture.md`, `docs/STATUS.md`, `README.md` | `main-arm` 백업에 `knowledge-db.sql`(272KB)·Traefik 동적 라우트(`/data/coolify/proxy/dynamic/`) 추가 및 `restic forget --group-by host,tags` 버그 수정·2노드 배포·`--dry-run`/`--prune` 실측 검증(`15.18MiB`, 각 9스냅샷, Kuma Push 정상, `worker-amd2` 의도적 제외 문서화) |
 | 2026-12-20 | 5 (최종 마감) | `README.md`, `docs/STATUS.md` | `news.j1hoon.store` 트랙 A 초기 시드 3건 한국어 재요약(`groq/openai/gpt-oss-20b`, Discord 무발송), `oci-n8n-hub` 트러블슈팅 카드 2건(`docker-compose-env-dollar-interpolation`, `restic-forget-mktemp-group-by`) 적재 및 루트 `README.md` 포트폴리오 최종 마감 |
+| 2026-12-21 | 5 (C-3 고도화) | `apps/cloud-news/app/{config,db,feeds,summarizer,pipeline}.py`, `apps/cloud-news/tests/test_cloud_news.py`, `docs/runbooks/cloud-news.md`, `docs/architecture.md`, `docs/STATUS.md`, `README.md` | `cloud-news` 19개 피드 확장(트랙 A OCI 보안·릴리스 2종 + 핵심 인프라 필터·신규 소스 무알림 baseline / 트랙 B AWS Security·The Hacker News·GitHub Eng·InfoQ 추가), 30~72h 차등 룩백·이전 일자 중복 제거·임베디드 취미 제외·코드 레벨 소스 다양성(`<=2/source`, `>=3 sources`)·PQC/AI DevX 프롬프트 반영, 유닛 테스트 9/9·`2026-12-21` 5개 소스 무알림 브리핑·실측 `53.72MiB/256MiB` 검증 완료 |

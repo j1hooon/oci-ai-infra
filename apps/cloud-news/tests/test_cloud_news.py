@@ -5,21 +5,27 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
 
 from app.config import FeedSource, Settings
 from app.db import Database
 from app.feeds import (
+    FeedItem,
     filter_track_a_items,
     filter_track_b_candidates,
     is_low_signal_track_b,
+    is_oci_core_infra_release,
     is_prerelease,
     parse_feed_xml,
 )
 from app.main import create_app
-from app.summarizer import format_briefing_discord_message, format_release_discord_message
+from app.summarizer import (
+    enforce_source_diversity,
+    format_briefing_discord_message,
+    format_release_discord_message,
+)
 
 
 SAMPLE_ATOM = """<?xml version="1.0" encoding="UTF-8"?>
@@ -209,6 +215,88 @@ class CloudNewsTests(unittest.TestCase):
                     headers={"Authorization": "Bearer wrong-token"},
                 )
                 self.assertEqual(r_wrong.status_code, 401)
+
+    def test_oci_core_infra_and_embedded_filters(self) -> None:
+        self.assertTrue(
+            is_oci_core_infra_release(
+                "OCI Kubernetes Engine (OKE) support for separate default public and private load balancer",
+                "",
+            )
+        )
+        self.assertFalse(is_oci_core_infra_release("Resource Analytics - December 2026", "New dashboard chart"))
+        self.assertFalse(is_oci_core_infra_release("New tutorial: Use Cursor with LiteLLM on OCI Generative AI", ""))
+
+        self.assertTrue(is_low_signal_track_b("Building a DIY cell tower base station with ESP32 and SDR", ""))
+        self.assertTrue(is_low_signal_track_b("아두이노로 만든 자작 기지국 프로젝트", ""))
+        self.assertFalse(is_low_signal_track_b("Your Post-Quantum Migration Needs Five Deadlines (ML-KEM)", ""))
+
+    def test_differential_lookback_prior_dedup_and_diversity(self) -> None:
+        now = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
+        items = [
+            # 60h old official blog (lookback 72h -> MUST KEEP)
+            FeedItem("aws-security-blog", "AWS Security Blog", "track_b", "security_blog", "a1", "Defending AI agents on AWS", "https://aws/1", now - timedelta(hours=60), "", "Zero Trust security", "Security", lookback_hours=72),
+            # 40h old community item (lookback 30h -> MUST DROP)
+            FeedItem("geeknews", "GeekNews", "track_b", "tech_community", "g_old", "Old GeekNews item", "https://gn/old", now - timedelta(hours=40), "", "dev", "Dev", lookback_hours=30),
+            # 10h old GeekNews items (6 items -> MUST CAP at 4 before LLM)
+            *[
+                FeedItem("geeknews", "GeekNews", "track_b", "tech_community", f"g{i}", f"GeekNews AI DevX {i}", f"https://gn/{i}", now - timedelta(hours=5 + i), "", "AI agent", "Dev", lookback_hours=30)
+                for i in range(6)
+            ],
+            # Prior-day already briefed URL (MUST DROP)
+            FeedItem("infoq", "InfoQ", "track_b", "engineering_blog", "i_dup", "Already published yesterday", "https://infoq/dup", now - timedelta(hours=10), "", "Kubernetes", "Dev", lookback_hours=72),
+            # Fresh InfoQ + THN items
+            FeedItem("infoq", "InfoQ", "track_b", "engineering_blog", "i1", "Copilot Fusion Agentic Coding", "https://infoq/1", now - timedelta(hours=8), "", "AI DevX", "Dev", lookback_hours=72),
+            FeedItem("the-hacker-news", "The Hacker News", "track_b", "security_blog", "t1", "Post-Quantum Migration Deadlines", "https://thn/1", now - timedelta(hours=4), "", "PQC ML-KEM", "Security", lookback_hours=36),
+        ]
+
+        candidates = filter_track_b_candidates(
+            items,
+            now_utc=now,
+            exclude_urls={"https://infoq/dup"},
+            max_per_source=4,
+            max_candidates=20,
+        )
+        urls = [c.url for c in candidates]
+        self.assertIn("https://aws/1", urls)
+        self.assertNotIn("https://gn/old", urls)
+        self.assertNotIn("https://infoq/dup", urls)
+        self.assertLessEqual(sum(1 for c in candidates if c.source == "geeknews"), 4)
+
+        # Even if LLM greedily picks 5 GeekNews items, enforce_source_diversity caps <=2 per source and >=3 distinct sources
+        greedy_llm_picks = [
+            {"source": "geeknews", "source_name": "GeekNews", "item_id": f"g{i}", "url": f"https://gn/{i}", "published_at": now.isoformat(), "title_ko": f"G{i}", "one_liner_ko": "o", "engineer_insight": "e", "badge": "Dev"}
+            for i in range(5)
+        ]
+        enforced = enforce_source_diversity(greedy_llm_picks, candidates, top_n=5, max_per_source=2, min_distinct_sources=3)
+        self.assertEqual(len(enforced), 5)
+        self.assertLessEqual(sum(1 for x in enforced if x["source"] == "geeknews"), 2)
+        self.assertGreaterEqual(len({x["source"] for x in enforced}), 3)
+
+    def test_prior_briefing_keys_exclude_today(self) -> None:
+        db = Database(":memory:")
+        db.save_briefing(
+            briefing_date="2026-12-20",
+            headline_ko="h20",
+            overview_ko="o20",
+            items=[{"source": "geeknews", "item_id": "g1", "url": "https://gn/yesterday"}],
+            candidate_count=1,
+            llm_provider="gemini",
+            llm_model="m",
+        )
+        db.save_briefing(
+            briefing_date="2026-12-21",
+            headline_ko="h21",
+            overview_ko="o21",
+            items=[{"source": "infoq", "item_id": "i1", "url": "https://infoq/today"}],
+            candidate_count=1,
+            llm_provider="gemini",
+            llm_model="m",
+        )
+        urls, keys = db.get_previously_briefed_keys(exclude_date="2026-12-21")
+        self.assertIn("https://gn/yesterday", urls)
+        self.assertNotIn("https://infoq/today", urls)
+        self.assertIn(("geeknews", "g1"), keys)
+        self.assertNotIn(("infoq", "i1"), keys)
 
 
 if __name__ == "__main__":
