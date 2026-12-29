@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 
@@ -22,9 +24,11 @@ from app.feeds import (
 )
 from app.main import create_app
 from app.summarizer import (
+    build_track_b_prompt,
     enforce_source_diversity,
     format_briefing_discord_message,
     format_release_discord_message,
+    summarize_briefing,
 )
 
 
@@ -297,6 +301,122 @@ class CloudNewsTests(unittest.TestCase):
         self.assertNotIn("https://infoq/today", urls)
         self.assertIn(("geeknews", "g1"), keys)
         self.assertNotIn(("infoq", "i1"), keys)
+
+    def test_backfill_items_translated_via_fast_lane(self) -> None:
+        now = datetime(2026, 12, 29, 8, 0, tzinfo=timezone.utc)
+        candidates = [
+            FeedItem("hackernews", "Hacker News", "track_b", "tech_community", "h1", "Ansible Galaxy Breach", "https://hn/1", now, "", "Supply chain incident", "Security", lookback_hours=30),
+            FeedItem("github-engineering", "GitHub Engineering", "track_b", "engineering_blog", "gh1", "GitHub DNS Re-architecture", "https://gh/1", now, "", "DNS resilience", "Cloud", lookback_hours=72),
+            FeedItem("the-hacker-news", "The Hacker News", "track_b", "security_blog", "t1", "Cacti Auth Bypass CVE", "https://thn/1", now, "", "Critical bypass", "Security", lookback_hours=36),
+            FeedItem("the-hacker-news", "The Hacker News", "track_b", "security_blog", "t2", "Gemini Crypto Cracking Guardrails", "https://thn/2", now, "", "AI guardrails", "AI", lookback_hours=36),
+            FeedItem("the-hacker-news", "The Hacker News", "track_b", "security_blog", "t3", "HaloPSA RCE Incident", "https://thn/3", now, "", "RCE vulnerability", "Security", lookback_hours=36),
+            FeedItem("infoq", "InfoQ", "track_b", "engineering_blog", "i1", "Google Enhances AI-Assisted Android CLI", "https://infoq/1", now, "", "Google expanded Android CLI and agent skills", "Dev", lookback_hours=72),
+            FeedItem("gcp-blog", "Google Cloud Blog", "track_b", "cloud_blog", "gcp1", "High-side DevX with Google Distributed Cloud", "https://gcp/1", now, "", "Air-gapped cloud DevX", "Cloud", lookback_hours=72),
+        ]
+
+        # Prompt explicitly exposes [source=...] IDs and diversity guard
+        sys_p, user_p = build_track_b_prompt("2026-12-29", candidates, top_n=5)
+        self.assertIn("[source=infoq | InfoQ | engineering_blog]", user_p)
+        self.assertIn("AT MOST 2 items sharing the same [source=...]", sys_p)
+
+        cfg = Settings(
+            public_base_url="https://news.j1hoon.store",
+            db_path=":memory:",
+            static_dir="/tmp/missing",
+            n8n_llm_webhook_url="https://n8n.j1hoon.store/webhook/llm-json",
+            n8n_webhook_secret="dummy",
+            discord_webhook_url="",
+            admin_token="dummy",
+            scheduler_enabled=False,
+            track_a_interval_hours=6,
+            track_a_max_alerts_per_run=5,
+            track_b_hour_kst=8,
+            track_b_minute_kst=0,
+            track_b_top_n=5,
+            cold_start_mode="baseline",
+            http_timeout_seconds=10.0,
+            log_level="WARNING",
+        )
+
+        # Case A (Dec 29 regression): LONG returns 5 items with 3 from the-hacker-news -> slot 5 backfilled via FAST
+        long_response_case_a = {
+            "headline_ko": "테스트 헤드라인 A",
+            "overview_ko": "테스트 개요 A",
+            "items": [
+                {"index": 0, "title_ko": "Ansible 침해 사고", "one_liner_ko": "요약 0", "engineer_insight": "인사이트 0", "badge": "Security"},
+                {"index": 1, "title_ko": "GitHub DNS 개편", "one_liner_ko": "요약 1", "engineer_insight": "인사이트 1", "badge": "Cloud"},
+                {"index": 2, "title_ko": "Cacti 인증 우회", "one_liner_ko": "요약 2", "engineer_insight": "인사이트 2", "badge": "Security"},
+                {"index": 3, "title_ko": "Gemini 보안 제한", "one_liner_ko": "요약 3", "engineer_insight": "인사이트 3", "badge": "AI"},
+                {"index": 4, "title_ko": "HaloPSA RCE (3번째 THN -> 탈락 대상)", "one_liner_ko": "요약 4", "engineer_insight": "인사이트 4", "badge": "Security"},
+            ],
+        }
+        fast_response_infoq = {
+            "title_ko": "구글, AI 기반 Android CLI 및 스킬 업데이트 공개",
+            "one_liner_ko": "구글이 에이전트 기반 안드로이드 개발을 지원하는 Android CLI와 스킬 저장소를 확장했습니다.",
+            "engineer_insight": "CLI와 스킬 인터페이스를 표준화해 AI DevX 자동화 파이프라인 적용 범위를 넓혔습니다.",
+            "badge": "AI",
+        }
+
+        mock_llm = AsyncMock(
+            side_effect=[
+                (long_response_case_a, "gemini", "gemini-3.5-flash-lite"),
+                (fast_response_infoq, "groq", "openai/gpt-oss-20b"),
+            ]
+        )
+        with patch("app.summarizer.call_n8n_llm_json", mock_llm):
+            briefing, prov, model = asyncio.run(summarize_briefing(cfg, "2026-12-29", candidates))
+
+        self.assertEqual(prov, "gemini")
+        self.assertEqual(len(briefing["items"]), 5)
+        self.assertEqual(mock_llm.await_count, 2)
+        self.assertEqual(mock_llm.await_args_list[1].kwargs["lane"], "FAST")
+        item5 = briefing["items"][4]
+        self.assertEqual(item5["source"], "infoq")
+        self.assertEqual(item5["title_ko"], "구글, AI 기반 Android CLI 및 스킬 업데이트 공개")
+        self.assertNotIn("선별된 고신호 기술 아티클입니다.", item5["engineer_insight"])
+        self.assertNotIn("_needs_backfill_summary", item5)
+
+        # Case B (Dec 28 regression): LONG returns 4 items from only 2 sources -> Pass 2 backfills 3rd source via FAST
+        long_response_case_b = {
+            "headline_ko": "테스트 헤드라인 B",
+            "overview_ko": "테스트 개요 B",
+            "items": [
+                {"index": 2, "title_ko": "THN 1", "one_liner_ko": "요약", "engineer_insight": "인사이트", "badge": "Security"},
+                {"index": 3, "title_ko": "THN 2", "one_liner_ko": "요약", "engineer_insight": "인사이트", "badge": "AI"},
+                {"index": 4, "title_ko": "THN 3 (탈락)", "one_liner_ko": "요약", "engineer_insight": "인사이트", "badge": "Security"},
+                {"index": 5, "title_ko": "InfoQ 1", "one_liner_ko": "요약", "engineer_insight": "인사이트", "badge": "Dev"},
+            ],
+        }
+        fast_backfill_1 = {"title_ko": "HN 백필 한국어 요약", "one_liner_ko": "한국어 요약", "engineer_insight": "클라우드 인사이트", "badge": "Security"}
+        fast_backfill_2 = {"title_ko": "GitHub 백필 한국어 요약", "one_liner_ko": "한국어 요약", "engineer_insight": "클라우드 인사이트", "badge": "Cloud"}
+        mock_llm_b = AsyncMock(
+            side_effect=[
+                (long_response_case_b, "gemini", "gemini-3.5-flash-lite"),
+                (fast_backfill_1, "groq", "openai/gpt-oss-20b"),
+                (fast_backfill_2, "groq", "openai/gpt-oss-20b"),
+            ]
+        )
+        with patch("app.summarizer.call_n8n_llm_json", mock_llm_b):
+            briefing_b, _, _ = asyncio.run(summarize_briefing(cfg, "2026-12-28", candidates))
+
+        self.assertEqual(len(briefing_b["items"]), 5)
+        self.assertGreaterEqual(len({it["source"] for it in briefing_b["items"]}), 3)
+        for it in briefing_b["items"]:
+            self.assertNotIn("선별된 고신호 기술 아티클입니다.", it["engineer_insight"])
+            self.assertNotIn("_needs_backfill_summary", it)
+
+        # Case C: If FAST backfill fails, falls back gracefully without leaking internal keys
+        mock_llm_c = AsyncMock(
+            side_effect=[
+                (long_response_case_a, "gemini", "gemini-3.5-flash-lite"),
+                (None, None, None),
+            ]
+        )
+        with patch("app.summarizer.call_n8n_llm_json", mock_llm_c):
+            briefing_c, _, _ = asyncio.run(summarize_briefing(cfg, "2026-12-29", candidates))
+
+        self.assertEqual(len(briefing_c["items"]), 5)
+        self.assertNotIn("_needs_backfill_summary", briefing_c["items"][4])
 
 
 if __name__ == "__main__":
